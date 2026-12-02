@@ -14,7 +14,7 @@ class AppSettingsButton extends StatelessWidget {
       tooltip: AppLocalizations.of(context).settingsTitle,
       onPressed: () => context.push(AppRoutes.settings),
       constraints: const BoxConstraints.tightFor(width: 44, height: 44),
-      icon: const AppIcon(Icons.settings_rounded, size: 22),
+      icon: const AppIcon(Icons.tune_rounded, size: 22),
     );
   }
 }

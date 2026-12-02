@@ -61,18 +61,28 @@ class MainActivity : AudioServiceActivity() {
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "quran/offline_search_assets")
             .setMethodCallHandler { call, result ->
-                if (call.method == "prepare") {
-                    OfflineSearchAssets.prepare(appContext, result)
-                } else {
-                    result.notImplemented()
+                when (call.method) {
+                    "prepare" -> OfflineSearchAssets.prepare(appContext, result)
+                    "smartSearchDirectory" ->
+                        result.success(File(appContext.noBackupFilesDir, "smart_search").path)
+                    else -> result.notImplemented()
                 }
             }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "quran/external_maps")
             .setMethodCallHandler { call, result ->
                 if (call.method == "openGoogleMapsMosques") {
+                    val latitude = call.argument<Number>("latitude")?.toDouble()
+                    val longitude = call.argument<Number>("longitude")?.toDouble()
+                    if (latitude == null || longitude == null ||
+                        !latitude.isFinite() || !longitude.isFinite() ||
+                        latitude !in -90.0..90.0 || longitude !in -180.0..180.0
+                    ) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
                     val intent = Intent(
                         Intent.ACTION_VIEW,
-                        Uri.parse("geo:0,0?q=${Uri.encode("mosques near me")}"),
+                        Uri.parse("geo:$latitude,$longitude?z=14&q=${Uri.encode("mosques")}"),
                     ).setPackage("com.google.android.apps.maps")
                     val opened = try {
                         if (intent.resolveActivity(packageManager) != null) {

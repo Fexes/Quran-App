@@ -11,10 +11,8 @@ import '../../../../app/di/injection.dart';
 import '../../../../app/router/app_routes.dart';
 import '../../../../core/storage/settings_store.dart';
 import '../../../../core/theme/quran_theme.dart';
-import '../../../../core/widgets/adaptive_inset_area.dart';
 import '../../../../core/widgets/architectural_backdrop.dart';
 import '../../../../core/widgets/premium_surface.dart';
-import '../../../../core/widgets/shell_screen_header.dart';
 import '../../../../l10n/gen/app_localizations.dart';
 import '../../../prayer_times/domain/repositories/prayer_times_repository.dart';
 import '../../../prayer_times/domain/entities/daily_prayer_times.dart';
@@ -77,134 +75,101 @@ class _HomeView extends StatelessWidget {
         timeZone: () => getIt<SettingsStore>().prayerTimeZone,
         builder: (context) => PremiumSurfaceShadowScope(
           style: PremiumSurfaceShadowStyle.none,
-          child: AdaptiveInsetArea(
-            top: true,
-            bottom: true,
-            child: Column(
+          child: RefreshIndicator(
+            onRefresh: context.read<HomeCubit>().load,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: EdgeInsets.fromLTRB(
+                0,
+                0,
+                0,
+                QuranFloatingAudioPlayer.scrollInset(context),
+              ),
               children: [
+                BlocBuilder<HomeCubit, HomeState>(
+                  buildWhen: (previous, next) =>
+                      previous.dailyPrayerTimes != next.dailyPrayerTimes ||
+                      previous.prayerErrorMessage != next.prayerErrorMessage,
+                  builder: (context, state) {
+                    return _NextPrayerCard(
+                      dailyPrayerTimes: state.dailyPrayerTimes,
+                      title: l10n.nextPrayerTitle,
+                      errorMessage: state.prayerErrorMessage,
+                      onRetry: context.read<HomeCubit>().load,
+                    );
+                  },
+                ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
-                  child: ShellScreenHeader(
-                    icon: Icons.home_rounded,
-                    title: 'Assalamu alaikum',
-                    subtitle: DateFormat('EEEE, d MMMM').format(DateTime.now()),
-                    actions: [
-                      ShellHeaderAction(
-                        icon: Icons.search_rounded,
-                        tooltip: 'Search everything',
-                        onTap: () => context.push(AppRoutes.searchPath()),
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const SizedBox(height: 24),
+                      BlocBuilder<HomeCubit, HomeState>(
+                        builder: (context, state) {
+                          final lastRead = state.lastRead;
+                          final surah = state.lastReadSurah;
+                          final loading =
+                              state.status == HomeStatus.loading &&
+                              lastRead == null;
+                          final subtitle =
+                              state.readingErrorMessage ??
+                              (loading
+                                  ? 'Loading your reading position'
+                                  : state.hasLastRead
+                                  ? '${surah!.englishName} • ${l10n.ayahLabel} '
+                                        '${lastRead!.ayahNumber}'
+                                        '${lastRead.page == null ? '' : ' • Page ${lastRead.page}'}'
+                                  : l10n.continueReadingEmptySubtitle);
+                          final title = surah?.englishName ?? 'Al-Fatihah';
+                          final progress = lastRead == null || surah == null
+                              ? 0.0
+                              : (lastRead.ayahNumber / surah.ayahCount).clamp(
+                                  0.0,
+                                  1.0,
+                                );
+                          final targetSurah = lastRead?.surahNumber ?? 1;
+                          return _ContinueReadingCard(
+                            surahNumber: targetSurah,
+                            title: title,
+                            subtitle: subtitle,
+                            progress: progress,
+                            progressLabel: lastRead == null || surah == null
+                                ? ''
+                                : '${lastRead.ayahNumber} / ${surah.ayahCount}',
+                            buttonLabel: state.hasLastRead ? 'Resume' : 'Start',
+                            onTap: () => context.push(
+                              AppRoutes.quranReaderPath(
+                                targetSurah,
+                                ayahNumber: lastRead?.ayahNumber,
+                              ),
+                            ),
+                          );
+                        },
                       ),
+                      const SizedBox(height: 22),
+                      const _HomeDestinations(),
+                      const SizedBox(height: 26),
                     ],
                   ),
                 ),
-                Expanded(
-                  child: RefreshIndicator(
-                    onRefresh: context.read<HomeCubit>().load,
-                    child: ListView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      padding: EdgeInsets.fromLTRB(
-                        0,
-                        0,
-                        0,
-                        QuranFloatingAudioPlayer.scrollInset(context),
-                      ),
-                      children: [
-                        BlocBuilder<HomeCubit, HomeState>(
-                          buildWhen: (previous, next) =>
-                              previous.dailyPrayerTimes !=
-                                  next.dailyPrayerTimes ||
-                              previous.prayerErrorMessage !=
-                                  next.prayerErrorMessage,
-                          builder: (context, state) {
-                            return _NextPrayerCard(
-                              dailyPrayerTimes: state.dailyPrayerTimes,
-                              title: l10n.nextPrayerTitle,
-                              errorMessage: state.prayerErrorMessage,
-                              onRetry: context.read<HomeCubit>().load,
-                            );
-                          },
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 20),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              const SizedBox(height: 24),
-                              BlocBuilder<HomeCubit, HomeState>(
-                                builder: (context, state) {
-                                  final lastRead = state.lastRead;
-                                  final surah = state.lastReadSurah;
-                                  final loading =
-                                      state.status == HomeStatus.loading &&
-                                      lastRead == null;
-                                  final subtitle =
-                                      state.readingErrorMessage ??
-                                      (loading
-                                          ? 'Loading your reading position'
-                                          : state.hasLastRead
-                                          ? '${surah!.englishName} • ${l10n.ayahLabel} '
-                                                '${lastRead!.ayahNumber}'
-                                                '${lastRead.page == null ? '' : ' • Page ${lastRead.page}'}'
-                                          : l10n.continueReadingEmptySubtitle);
-                                  final title =
-                                      surah?.englishName ?? 'Al-Fatihah';
-                                  final progress =
-                                      lastRead == null || surah == null
-                                      ? 0.0
-                                      : (lastRead.ayahNumber / surah.ayahCount)
-                                            .clamp(0.0, 1.0);
-                                  final targetSurah =
-                                      lastRead?.surahNumber ?? 1;
-                                  return _ContinueReadingCard(
-                                    surahNumber: targetSurah,
-                                    title: title,
-                                    subtitle: subtitle,
-                                    progress: progress,
-                                    progressLabel:
-                                        lastRead == null || surah == null
-                                        ? ''
-                                        : '${lastRead.ayahNumber} / ${surah.ayahCount}',
-                                    buttonLabel: state.hasLastRead
-                                        ? 'Resume'
-                                        : 'Start',
-                                    onTap: () => context.push(
-                                      AppRoutes.quranReaderPath(
-                                        targetSurah,
-                                        ayahNumber: lastRead?.ayahNumber,
-                                      ),
-                                    ),
-                                  );
-                                },
-                              ),
-                              const SizedBox(height: 22),
-                              const _HomeDestinations(),
-                              const SizedBox(height: 26),
-                            ],
-                          ),
-                        ),
-                        BlocBuilder<HomeCubit, HomeState>(
-                          buildWhen: (previous, next) =>
-                              previous.status != next.status ||
-                              previous.dailyPrayerTimes !=
-                                  next.dailyPrayerTimes ||
-                              previous.dailyAyah != next.dailyAyah ||
-                              previous.readingDashboard !=
-                                  next.readingDashboard,
-                          builder: (context, state) => HomeDashboardTiles(
-                            settingsStore: getIt<SettingsStore>(),
-                            prayerTimes: state.dailyPrayerTimes,
-                            onRefreshTimes: context.read<HomeCubit>().load,
-                            readingDashboard: state.readingDashboard,
-                            dailyAyah: state.dailyAyah,
-                            loading: state.status == HomeStatus.loading,
-                            dailyAyahErrorMessage: state.dailyAyahErrorMessage,
-                          ),
-                        ),
-                        const SizedBox(height: 22),
-                      ],
-                    ),
+                BlocBuilder<HomeCubit, HomeState>(
+                  buildWhen: (previous, next) =>
+                      previous.status != next.status ||
+                      previous.dailyPrayerTimes != next.dailyPrayerTimes ||
+                      previous.dailyAyah != next.dailyAyah ||
+                      previous.readingDashboard != next.readingDashboard,
+                  builder: (context, state) => HomeDashboardTiles(
+                    settingsStore: getIt<SettingsStore>(),
+                    prayerTimes: state.dailyPrayerTimes,
+                    onRefreshTimes: context.read<HomeCubit>().load,
+                    readingDashboard: state.readingDashboard,
+                    dailyAyah: state.dailyAyah,
+                    loading: state.status == HomeStatus.loading,
+                    dailyAyahErrorMessage: state.dailyAyahErrorMessage,
                   ),
                 ),
+                const SizedBox(height: 22),
               ],
             ),
           ),

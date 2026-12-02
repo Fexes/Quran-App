@@ -14,12 +14,19 @@ enum HomeTile {
   dailyAyah;
 
   static const defaults = [
+    dailyAyah,
     tasbieh,
     qibla,
     bookmarks,
     notes,
     todayReadingGoal,
-    dailyAyah,
+    fasting,
+    divineNames,
+    prayerJournal,
+    duas,
+    hifz,
+    islamicCalendar,
+    mosques,
   ];
 
   static List<HomeTile> fromIds(List<String>? ids) {

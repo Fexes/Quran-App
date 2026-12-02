@@ -8,12 +8,12 @@ import '../../../../core/search/search_query_terms.dart';
 import '../../domain/entities/offline_search_result.dart';
 
 /// FTS5 and reference retrieval, run only inside the search isolate.
-/// Legacy vector readers remain available for the archived search tooling.
+/// The optional vector database is attached to the bundled passage index.
 class OfflineSearchDatabase {
   OfflineSearchDatabase(
     String path, {
     this.config = const OfflineSearchConfig(),
-  }) : _db = sqlite3.open(path, mode: OpenMode.readOnly) {
+  }) : _db = sqlite3.open(path, mode: OpenMode.readOnly, uri: true) {
     try {
       _db.execute('PRAGMA query_only = ON');
       _db.execute('PRAGMA cache_size = -4096');
@@ -53,6 +53,36 @@ class OfflineSearchDatabase {
   }
 
   final Database _db;
+  bool _smartVectorsAttached = false;
+  bool _quantizedSmartVectors = false;
+
+  void attachSmartVectors(String path) {
+    final uri = Uri.file(path).replace(queryParameters: {'mode': 'ro'});
+    _db.execute('ATTACH DATABASE ? AS smart_vectors', [uri.toString()]);
+    _smartVectorsAttached = true;
+    try {
+      _db.execute('PRAGMA smart_vectors.cache_size = -4096');
+      final version = _db
+          .select('PRAGMA smart_vectors.user_version')
+          .single['user_version'];
+      if (version != 0 && version != 2) {
+        throw const FormatException('Unsupported Smart Search vector format.');
+      }
+      _db.select('SELECT id FROM smart_vectors.vector_entries LIMIT 1');
+      _quantizedSmartVectors = version == 2;
+    } catch (_) {
+      detachSmartVectors();
+      rethrow;
+    }
+  }
+
+  void detachSmartVectors() {
+    if (!_smartVectorsAttached) return;
+    _db.execute('DETACH DATABASE smart_vectors');
+    _smartVectorsAttached = false;
+    _quantizedSmartVectors = false;
+  }
+
   final OfflineSearchConfig config;
   late final Map<String, String> metadata;
   final _referencePrefixes = <String>{};
@@ -109,7 +139,9 @@ class OfflineSearchDatabase {
   }
 
   Map<int, double> vectorScores(Float32List query, OfflineSearchFilter filter) {
-    if (metadata['retrieval_mode'] == 'keyword') return const {};
+    if (metadata['retrieval_mode'] == 'keyword' && !_smartVectorsAttached) {
+      return const {};
+    }
     if (query.length != 384 || query.any((value) => !value.isFinite)) {
       throw const FormatException('Invalid query vector.');
     }
@@ -117,17 +149,20 @@ class OfflineSearchDatabase {
     var minimumId = -1;
     var minimumScore = double.negativeInfinity;
     var lastVectorId = 0;
-    final packed = metadata['schema_version'] == '2';
+    final packed = _smartVectorsAttached || metadata['schema_version'] == '2';
+    final quantized = _quantizedSmartVectors;
+    final vectorSize = quantized ? 4 + 384 : 384 * 4;
+    final schema = _smartVectorsAttached ? 'smart_vectors' : 'main';
     final vectorTable = packed ? 'vector_entries' : 'vectors';
     final vectorColumns = packed ? 'v.block_id, v.byte_offset' : 'v.embedding';
     int? loadedBlockId;
     ByteData? loadedBlock;
     while (true) {
       final rows = _db.select(
-        'SELECT v.id, v.passage_id, $vectorColumns FROM $vectorTable v '
+        'SELECT v.id, v.passage_id, $vectorColumns FROM $schema.$vectorTable v '
         // Keep the vector primary-key range scan outermost. SQLite otherwise
         // rescans every Hadith vector and sorts it again for each small batch.
-        'CROSS JOIN passages p ON p.id = v.passage_id '
+        'CROSS JOIN main.passages p ON p.id = v.passage_id '
         'WHERE v.id > ?${_kindClause(filter)} ORDER BY v.id LIMIT ?',
         [lastVectorId, ..._kindParameters(filter), config.vectorBatchSize],
       );
@@ -141,7 +176,7 @@ class OfflineSearchDatabase {
           final blockId = row['block_id'] as int;
           if (loadedBlockId != blockId) {
             final blocks = _db.select(
-              'SELECT embeddings FROM vector_blocks WHERE id = ?',
+              'SELECT embeddings FROM $schema.vector_blocks WHERE id = ?',
               [blockId],
             );
             if (blocks.length != 1) {
@@ -149,8 +184,8 @@ class OfflineSearchDatabase {
             }
             final bytes = blocks.single['embeddings'] as Uint8List;
             if (bytes.isEmpty ||
-                bytes.length > 128 * 384 * 4 ||
-                bytes.length % (384 * 4) != 0) {
+                bytes.length > 128 * vectorSize ||
+                bytes.length % vectorSize != 0) {
               throw const FormatException('Corrupt passage vector block.');
             }
             loadedBlock = ByteData.sublistView(bytes);
@@ -159,8 +194,8 @@ class OfflineSearchDatabase {
           data = loadedBlock!;
           offset = row['byte_offset'] as int;
           if (offset < 0 ||
-              offset % (384 * 4) != 0 ||
-              offset + 384 * 4 > data.lengthInBytes) {
+              offset % vectorSize != 0 ||
+              offset + vectorSize > data.lengthInBytes) {
             throw const FormatException('Corrupt passage vector offset.');
           }
         } else {
@@ -171,8 +206,19 @@ class OfflineSearchDatabase {
           data = ByteData.sublistView(bytes);
         }
         var score = 0.0;
-        for (var i = 0; i < 384; i++) {
-          score += query[i] * data.getFloat32(offset + i * 4, Endian.little);
+        if (quantized) {
+          final inverseNorm = data.getFloat32(offset, Endian.little);
+          if (!inverseNorm.isFinite || inverseNorm <= 0) {
+            throw const FormatException('Corrupt vector scale.');
+          }
+          for (var i = 0; i < 384; i++) {
+            score += query[i] * data.getInt8(offset + 4 + i);
+          }
+          score *= inverseNorm;
+        } else {
+          for (var i = 0; i < 384; i++) {
+            score += query[i] * data.getFloat32(offset + i * 4, Endian.little);
+          }
         }
         if (!score.isFinite) {
           throw const FormatException('Corrupt vector values.');

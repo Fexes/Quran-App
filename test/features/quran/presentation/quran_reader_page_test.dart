@@ -106,6 +106,7 @@ void main() {
         break;
       }
     }
+    expect(find.byTooltip('Settings'), findsNothing);
     await tester.tap(find.byTooltip('Reader settings'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 240));

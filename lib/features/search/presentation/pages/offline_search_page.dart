@@ -1,4 +1,3 @@
-import '../../../../core/widgets/app_page_app_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
@@ -9,6 +8,7 @@ import '../../../../core/search/search_text_normalizer.dart';
 import '../../../../core/theme/quran_theme.dart';
 import '../../../../core/widgets/app_error_view.dart';
 import '../../../../core/widgets/app_icon.dart';
+import '../../../../core/widgets/app_page_app_bar.dart';
 import '../../../../core/widgets/header_pattern_backdrop.dart';
 import '../../../../core/widgets/premium_surface.dart';
 import '../../../hadith/domain/services/hadith_grading.dart';
@@ -17,11 +17,14 @@ import '../../../quran/presentation/widgets/quran_translation_text.dart';
 import '../../../quran_audio/presentation/widgets/quran_floating_audio_player.dart';
 import '../../../shell/presentation/bloc/shell_cubit.dart';
 import '../../../shell/presentation/bloc/shell_state.dart';
+import '../../data/services/smart_search_pack.dart';
 import '../../domain/entities/offline_search_result.dart';
 import '../../domain/repositories/offline_search_repository.dart';
 import '../cubit/offline_search_cubit.dart';
 import '../widgets/search_result_excerpt.dart';
+import '../widgets/smart_search_offer.dart';
 
+part '../widgets/search_mode_views.dart';
 part '../widgets/search_result_cards.dart';
 
 class OfflineSearchPage extends StatelessWidget {
@@ -47,13 +50,17 @@ class OfflineSearchPage extends StatelessWidget {
       if (query != null && query.isNotEmpty) cubit.submit(query);
       return cubit;
     },
-    child: _OfflineSearchView(initialQuery: initialQuery),
+    child: _OfflineSearchView(
+      initialQuery: initialQuery,
+      smartSearchPack: getIt.isRegistered<SmartSearchPack>() ? getIt() : null,
+    ),
   );
 }
 
 class _OfflineSearchView extends StatefulWidget {
-  const _OfflineSearchView({this.initialQuery});
+  const _OfflineSearchView({this.initialQuery, this.smartSearchPack});
   final String? initialQuery;
+  final SmartSearchPack? smartSearchPack;
 
   @override
   State<_OfflineSearchView> createState() => _OfflineSearchViewState();
@@ -64,12 +71,26 @@ class _OfflineSearchViewState extends State<_OfflineSearchView>
   late final TextEditingController _controller;
   final _scrollController = ScrollController();
   OfflineSearchFilter? _resultFilter;
+  bool _smartSearchInstalled = false;
 
   @override
   void initState() {
     super.initState();
     _controller = TextEditingController(text: widget.initialQuery ?? '');
     WidgetsBinding.instance.addObserver(this);
+    final pack = widget.smartSearchPack;
+    if (pack != null) {
+      _smartSearchInstalled = pack.installedPath != null;
+      pack.addListener(_smartSearchChanged);
+      pack.load();
+    }
+  }
+
+  void _smartSearchChanged() {
+    final installed = widget.smartSearchPack?.installedPath != null;
+    if (!mounted || _smartSearchInstalled == installed) return;
+    setState(() => _smartSearchInstalled = installed);
+    context.read<OfflineSearchCubit>().refreshSubmittedQuery();
   }
 
   @override
@@ -82,6 +103,7 @@ class _OfflineSearchViewState extends State<_OfflineSearchView>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    widget.smartSearchPack?.removeListener(_smartSearchChanged);
     _controller.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -121,33 +143,21 @@ class _OfflineSearchViewState extends State<_OfflineSearchView>
     }
   }
 
+  void _clear() {
+    _controller.clear();
+    setState(() => _resultFilter = null);
+    context.read<OfflineSearchCubit>().clear();
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppPageAppBar(
-      title: const Text('Search'),
+      title: Text(
+        _smartSearchInstalled ? 'Smart Search' : 'Basic Search',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
       flexibleSpace: const HeaderPatternBackdrop(),
-      actions: [
-        Padding(
-          padding: const EdgeInsetsDirectional.only(end: 18),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AppIcon(
-                Icons.offline_bolt_outlined,
-                size: 16,
-                color: QuranTheme.subText(context),
-              ),
-              const SizedBox(width: 4),
-              Text(
-                'Offline',
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  color: QuranTheme.subText(context),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
     ),
     body: BlocConsumer<OfflineSearchCubit, OfflineSearchState>(
       listener: (context, state) {
@@ -180,98 +190,106 @@ class _OfflineSearchViewState extends State<_OfflineSearchView>
         final visibleResponse = response == null
             ? null
             : _filterResponse(response, effectiveFilter);
+        final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
+        final smartEditing = _smartSearchInstalled && keyboardVisible;
         return Stack(
           children: [
-            Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                  child: _SearchComposer(
-                    controller: _controller,
-                    loading: state.status == OfflineSearchStatus.loading,
-                    onSubmit: _submit,
-                    onClear: () {
-                      _controller.clear();
-                      setState(() => _resultFilter = null);
-                      context.read<OfflineSearchCubit>().clear();
-                    },
+            CustomScrollView(
+              controller: _scrollController,
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              slivers: [
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                    child: _smartSearchInstalled
+                        ? _SmartSearchComposer(
+                            controller: _controller,
+                            loading:
+                                state.status == OfflineSearchStatus.loading,
+                            compact: smartEditing,
+                            onSubmit: _submit,
+                            onClear: _clear,
+                          )
+                        : _BasicSearchComposer(
+                            controller: _controller,
+                            loading:
+                                state.status == OfflineSearchStatus.loading,
+                            onSubmit: _submit,
+                            onClear: _clear,
+                          ),
                   ),
                 ),
-                if (state.query.isEmpty)
-                  _SearchFilters(
-                    selected: state.filter,
-                    onSelected: _selectFilter,
-                  )
-                else if (counts != null)
-                  _SearchFilters(
-                    selected: selectedResultFilter,
-                    counts: counts,
-                    onSelected: _selectFilter,
-                  )
-                else
-                  SizedBox(
-                    height: MediaQuery.textScalerOf(context).scale(14) + 28,
-                  ),
-                const SizedBox(height: 8),
-                Expanded(
-                  child: CustomScrollView(
-                    controller: _scrollController,
-                    keyboardDismissBehavior:
-                        ScrollViewKeyboardDismissBehavior.onDrag,
-                    slivers: [
-                      SliverPadding(
-                        padding: EdgeInsets.fromLTRB(
-                          16,
-                          8,
-                          16,
-                          QuranFloatingAudioPlayer.scrollInset(context),
-                        ),
-                        sliver: SliverMainAxisGroup(
-                          slivers: [
-                            if (state.response?.warning
-                                case final String warning)
-                              SliverToBoxAdapter(
-                                child: _SearchNotice(
-                                  icon: Icons.info_outline_rounded,
-                                  text: warning,
-                                ),
-                              ),
-                            if (state.status == OfflineSearchStatus.success)
-                              _SearchResults(
-                                response: visibleResponse!,
-                                query: state.query,
-                              )
-                            else
-                              SliverToBoxAdapter(
-                                child: switch (state.status) {
-                                  OfflineSearchStatus.initial =>
-                                    _SearchDiscovery(onSearch: _submit),
-                                  OfflineSearchStatus.loading =>
-                                    const _SearchingView(),
-                                  OfflineSearchStatus.empty =>
-                                    _SearchEmptyState(
-                                      filtered:
-                                          state.filter !=
-                                          OfflineSearchFilter.all,
-                                      onReset: () => _selectFilter(
-                                        OfflineSearchFilter.all,
-                                      ),
-                                      onSearch: _submit,
-                                    ),
-                                  OfflineSearchStatus.failure => AppErrorView(
-                                    title: 'Search could not finish',
-                                    message:
-                                        state.errorMessage ??
-                                        'Please try again.',
-                                    onRetry: _submit,
-                                  ),
-                                  OfflineSearchStatus.success =>
-                                    const SizedBox.shrink(),
-                                },
-                              ),
-                          ],
-                        ),
+                if (!smartEditing && (state.query.isEmpty || counts != null))
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: _SearchFilters(
+                        selected: state.query.isEmpty
+                            ? state.filter
+                            : selectedResultFilter,
+                        counts: counts,
+                        onSelected: _selectFilter,
                       ),
+                    ),
+                  ),
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                    16,
+                    8,
+                    16,
+                    QuranFloatingAudioPlayer.scrollInset(context),
+                  ),
+                  sliver: SliverMainAxisGroup(
+                    slivers: [
+                      if (widget.smartSearchPack case final pack?)
+                        SliverToBoxAdapter(
+                          child: SmartSearchOffer(
+                            pack: pack,
+                            showOffer: state.query.isEmpty,
+                          ),
+                        ),
+                      if (state.response?.warning case final String warning)
+                        SliverToBoxAdapter(
+                          child: _SearchNotice(
+                            icon: Icons.info_outline_rounded,
+                            text: warning,
+                          ),
+                        ),
+                      if (state.status == OfflineSearchStatus.success)
+                        _SearchResults(
+                          response: visibleResponse!,
+                          query: state.query,
+                        )
+                      else
+                        SliverToBoxAdapter(
+                          child: switch (state.status) {
+                            OfflineSearchStatus.initial =>
+                              _smartSearchInstalled
+                                  ? smartEditing
+                                        ? const SizedBox.shrink()
+                                        : _SmartSearchDiscovery(
+                                            onSearch: _submit,
+                                          )
+                                  : _BasicSearchShortcuts(onSearch: _submit),
+                            OfflineSearchStatus.loading =>
+                              const _SearchingView(),
+                            OfflineSearchStatus.empty => _SearchEmptyState(
+                              filtered: state.filter != OfflineSearchFilter.all,
+                              onReset: () =>
+                                  _selectFilter(OfflineSearchFilter.all),
+                              onSearch: _submit,
+                              smartSearch: _smartSearchInstalled,
+                            ),
+                            OfflineSearchStatus.failure => AppErrorView(
+                              title: 'Search could not finish',
+                              message:
+                                  state.errorMessage ?? 'Please try again.',
+                              onRetry: _submit,
+                            ),
+                            OfflineSearchStatus.success =>
+                              const SizedBox.shrink(),
+                          },
+                        ),
                     ],
                   ),
                 ),
@@ -288,85 +306,6 @@ class _OfflineSearchViewState extends State<_OfflineSearchView>
       },
     ),
   );
-}
-
-class _SearchComposer extends StatelessWidget {
-  const _SearchComposer({
-    required this.controller,
-    required this.loading,
-    required this.onSubmit,
-    required this.onClear,
-  });
-  final TextEditingController controller;
-  final bool loading;
-  final VoidCallback onSubmit;
-  final VoidCallback onClear;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return ValueListenableBuilder<TextEditingValue>(
-      valueListenable: controller,
-      builder: (context, value, _) => TextField(
-        key: const Key('offline-search-input'),
-        controller: controller,
-        textInputAction: TextInputAction.search,
-        textCapitalization: TextCapitalization.sentences,
-        maxLines: 1,
-        onSubmitted: (_) => onSubmit(),
-        decoration: InputDecoration(
-          hintText: 'Search words or a reference…',
-          suffixIcon: Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(0, 4, 4, 4),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (value.text.isNotEmpty)
-                  IconButton(
-                    tooltip: 'Clear',
-                    constraints: const BoxConstraints(
-                      minWidth: 48,
-                      minHeight: 48,
-                    ),
-                    onPressed: onClear,
-                    icon: AppIcon(
-                      Icons.close_rounded,
-                      size: 18,
-                      color: QuranTheme.subText(context),
-                    ),
-                  ),
-                Tooltip(
-                  message: 'Search',
-                  excludeFromSemantics: true,
-                  child: Semantics(
-                    label: loading ? 'Searching' : 'Search',
-                    child: FilledButton(
-                      key: const Key('offline-search-submit'),
-                      onPressed: value.text.trim().isEmpty ? null : onSubmit,
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size(48, 48),
-                        padding: const EdgeInsets.all(12),
-                      ),
-                      child: loading
-                          ? SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: theme.colorScheme.onPrimary,
-                              ),
-                            )
-                          : const AppIcon(Icons.search_rounded, size: 24),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 class _SearchFilters extends StatelessWidget {
@@ -499,127 +438,17 @@ OfflineSearchResponse _filterResponse(
   );
 }
 
-class _SearchDiscovery extends StatelessWidget {
-  const _SearchDiscovery({required this.onSearch});
-  final ValueChanged<String> onSearch;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(top: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            'What would you like\nto explore?',
-            style: theme.textTheme.headlineSmall?.copyWith(
-              fontWeight: FontWeight.w700,
-              height: 1.25,
-            ),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            'Find Quran verses, Hadith, your notes and useful tools using words or a reference.',
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: QuranTheme.subText(context),
-              height: 1.55,
-            ),
-          ),
-          const SizedBox(height: 24),
-          Text(
-            'TRY A SEARCH',
-            style: theme.textTheme.labelSmall?.copyWith(
-              letterSpacing: 1.2,
-              fontWeight: FontWeight.w700,
-              color: QuranTheme.subText(context),
-            ),
-          ),
-          const SizedBox(height: 10),
-          for (final example in const [
-            (
-              Icons.menu_book_rounded,
-              'Patience',
-              'Find matching Quran and Hadith',
-            ),
-            (
-              Icons.auto_stories_rounded,
-              'Quran 2:255',
-              'Find a specific verse',
-            ),
-            (
-              Icons.schedule_rounded,
-              'Next prayer',
-              'See your local prayer time',
-            ),
-          ])
-            Padding(
-              padding: const EdgeInsets.only(bottom: 9),
-              child: PremiumSurface(
-                padding: const EdgeInsets.all(14),
-                onTap: () => onSearch(example.$2),
-                child: Row(
-                  children: [
-                    AppIcon(
-                      example.$1,
-                      size: 21,
-                      color: theme.colorScheme.primary,
-                    ),
-                    const SizedBox(width: 13),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            example.$2,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
-                              height: 1.35,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            example.$3,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: QuranTheme.subText(context),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    AppIcon(
-                      Icons.north_west_rounded,
-                      size: 17,
-                      color: QuranTheme.subText(context),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          const SizedBox(height: 12),
-          Text(
-            'You can also enter a reference, such as Quran 2:255.',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: QuranTheme.subText(context),
-              height: 1.5,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _SearchEmptyState extends StatelessWidget {
   const _SearchEmptyState({
     required this.filtered,
     required this.onReset,
     required this.onSearch,
+    required this.smartSearch,
   });
   final bool filtered;
   final VoidCallback onReset;
   final ValueChanged<String> onSearch;
+  final bool smartSearch;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -637,6 +466,8 @@ class _SearchEmptyState extends StatelessWidget {
         Text(
           filtered
               ? 'Try all sources, or use a few words about the topic.'
+              : smartSearch
+              ? 'Try rephrasing your question or naming the main topic.'
               : 'Try a few words or a specific reference.',
           textAlign: TextAlign.center,
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
@@ -653,7 +484,10 @@ class _SearchEmptyState extends StatelessWidget {
         Wrap(
           spacing: 8,
           children: [
-            for (final topic in ['Patience', 'Forgiveness', 'Quran 2:255'])
+            for (final topic
+                in smartSearch
+                    ? [_smartSearchPrompts.first.$2]
+                    : ['Patience', 'Forgiveness', 'Quran 2:255'])
               ActionChip(label: Text(topic), onPressed: () => onSearch(topic)),
           ],
         ),
@@ -739,6 +573,9 @@ class _SearchResults extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final resultCount = response.hits.length;
+    final countLabel =
+        '$resultCount ${resultCount == 1 ? 'result' : 'results'}';
     final groups = <List<OfflineSearchPassage>>[];
     for (final hit in response.hits) {
       final passage = hit.passage;
@@ -774,7 +611,9 @@ class _SearchResults extends StatelessWidget {
                 Text(
                   _onlyLiveResults(response)
                       ? 'Live information'
-                      : '${response.hits.length} ${response.hits.length == 1 ? 'result' : 'results'}, ranked by relevance',
+                      : response.semanticAvailable
+                      ? '$countLabel · Matched by meaning and keywords'
+                      : '$countLabel, ranked by relevance',
                   style: Theme.of(context).textTheme.labelSmall?.copyWith(
                     color: QuranTheme.subText(context),
                   ),

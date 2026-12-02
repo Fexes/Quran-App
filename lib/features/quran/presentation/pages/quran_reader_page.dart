@@ -1,5 +1,4 @@
 import '../../../../core/widgets/app_page_app_bar.dart';
-import '../../../../core/widgets/app_settings_button.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -2820,7 +2819,6 @@ class _ReaderTopBar extends StatelessWidget {
                   icon: Icons.tune_rounded,
                   onTap: onSettingsTap,
                 ),
-                const AppSettingsButton(),
               ],
             ),
           ],

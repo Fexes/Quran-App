@@ -23,6 +23,7 @@ import '../../../quran/domain/entities/quran_tafsir.dart';
 import '../../../quran/domain/entities/quran_translation.dart';
 import '../../../quran/domain/repositories/quran_tafsir_repository.dart';
 import '../../../quran/domain/repositories/quran_translation_repository.dart';
+import '../../../search/data/services/smart_search_pack.dart';
 import '../widgets/content_credits_sheet.dart';
 import '../widgets/prayer_calculation_settings_tile.dart';
 import '../widgets/settings_section_card.dart';
@@ -228,42 +229,7 @@ class SettingsPage extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 26),
-                SettingsSectionCard(
-                  title: l10n.downloadsDataTitle,
-                  description: _settingsText(
-                    context,
-                    'Manage offline content and your personal data.',
-                    'آف لائن مواد اور اپنے ذاتی ڈیٹا کا انتظام کریں۔',
-                    'إدارة المحتوى دون اتصال وبياناتك الشخصية.',
-                  ),
-                  icon: Icons.cloud_download_outlined,
-                  children: [
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const SettingsItemIcon(
-                        Icons.download_for_offline_outlined,
-                      ),
-                      title: Text(l10n.offlineDownloadsTitle),
-                      subtitle: Text(l10n.offlineDownloadsSubtitle),
-                      trailing: const AppIcon(
-                        Icons.chevron_right_rounded,
-                        size: 20,
-                      ),
-                      onTap: () => context.push(AppRoutes.quranDownloadsPath()),
-                    ),
-                    const _BackupSettingsTile(),
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const SettingsItemIcon(Icons.verified_outlined),
-                      title: Text(ContentCreditsSheet.titleFor(context)),
-                      trailing: const AppIcon(
-                        Icons.chevron_right_rounded,
-                        size: 20,
-                      ),
-                      onTap: () => _showContentSources(context),
-                    ),
-                  ],
-                ),
+                const _DownloadsAndDataSettings(),
                 const SizedBox(height: 18),
               ],
             ),
@@ -278,9 +244,165 @@ class SettingsPage extends StatelessWidget {
       ),
     );
   }
+}
 
-  Future<void> _showContentSources(BuildContext context) {
-    return ContentCreditsSheet.show(context);
+class _DownloadsAndDataSettings extends StatefulWidget {
+  const _DownloadsAndDataSettings();
+
+  @override
+  State<_DownloadsAndDataSettings> createState() =>
+      _DownloadsAndDataSettingsState();
+}
+
+class _DownloadsAndDataSettingsState extends State<_DownloadsAndDataSettings> {
+  late final SmartSearchPack? _pack;
+
+  @override
+  void initState() {
+    super.initState();
+    _pack = getIt.isRegistered<SmartSearchPack>()
+        ? getIt<SmartSearchPack>()
+        : null;
+    _pack?.load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pack = _pack;
+    if (pack == null) return _buildSection(context);
+    return ListenableBuilder(
+      listenable: pack,
+      builder: (context, _) => _buildSection(context, pack: pack),
+    );
+  }
+
+  Widget _buildSection(BuildContext context, {SmartSearchPack? pack}) {
+    final l10n = AppLocalizations.of(context);
+    final removing = pack?.status == SmartSearchPackStatus.removing;
+    final sizeMb = ((pack?.installedSizeBytes ?? 0) / 1000000).round();
+    return SettingsSectionCard(
+      title: l10n.downloadsDataTitle,
+      description: _settingsText(
+        context,
+        'Manage offline content and your personal data.',
+        'آف لائن مواد اور اپنے ذاتی ڈیٹا کا انتظام کریں۔',
+        'إدارة المحتوى دون اتصال وبياناتك الشخصية.',
+      ),
+      icon: Icons.cloud_download_outlined,
+      children: [
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const SettingsItemIcon(Icons.download_for_offline_outlined),
+          title: Text(l10n.offlineDownloadsTitle),
+          subtitle: Text(l10n.offlineDownloadsSubtitle),
+          trailing: const AppIcon(Icons.chevron_right_rounded, size: 20),
+          onTap: () => context.push(AppRoutes.quranDownloadsPath()),
+        ),
+        if (pack != null && (pack.installedPath != null || removing))
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const SettingsItemIcon(Icons.delete_outline_rounded),
+            title: Text(
+              _settingsText(
+                context,
+                'Delete Smart Search',
+                'اسمارٹ تلاش حذف کریں',
+                'حذف البحث الذكي',
+              ),
+            ),
+            subtitle: Text(
+              removing
+                  ? _settingsText(
+                      context,
+                      'Deleting…',
+                      'حذف کیا جا رہا ہے…',
+                      'جارٍ الحذف…',
+                    )
+                  : _settingsText(
+                      context,
+                      'Free up about $sizeMb MB',
+                      'تقریباً $sizeMb ایم بی جگہ خالی کریں',
+                      'حرّر نحو $sizeMb ميغابايت',
+                    ),
+            ),
+            trailing: removing
+                ? const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : null,
+            enabled: !removing,
+            onTap: removing ? null : () => _confirmSmartSearchDeletion(pack),
+          ),
+        const _BackupSettingsTile(),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const SettingsItemIcon(Icons.verified_outlined),
+          title: Text(ContentCreditsSheet.titleFor(context)),
+          trailing: const AppIcon(Icons.chevron_right_rounded, size: 20),
+          onTap: () => ContentCreditsSheet.show(context),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _confirmSmartSearchDeletion(SmartSearchPack pack) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) {
+        final colors = Theme.of(context).colorScheme;
+        return AlertDialog(
+          title: Text(
+            _settingsText(
+              context,
+              'Delete Smart Search?',
+              'اسمارٹ تلاش حذف کریں؟',
+              'هل تريد حذف البحث الذكي؟',
+            ),
+          ),
+          content: Text(
+            _settingsText(
+              context,
+              'The app will switch to Basic Search. You can download Smart Search again any time.',
+              'ایپ بنیادی تلاش پر واپس آ جائے گی۔ آپ اسمارٹ تلاش کسی بھی وقت دوبارہ ڈاؤن لوڈ کر سکتے ہیں۔',
+              'سيعود التطبيق إلى البحث الأساسي. يمكنك تنزيل البحث الذكي مرة أخرى في أي وقت.',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: Text(MaterialLocalizations.of(context).cancelButtonLabel),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: colors.error,
+                foregroundColor: colors.onError,
+              ),
+              onPressed: () => Navigator.of(context).pop(true),
+              child: Text(_settingsText(context, 'Delete', 'حذف کریں', 'حذف')),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await pack.remove();
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _settingsText(
+              context,
+              'Could not delete Smart Search. Please try again.',
+              'اسمارٹ تلاش حذف نہیں ہو سکی۔ دوبارہ کوشش کریں۔',
+              'تعذّر حذف البحث الذكي. يُرجى المحاولة مرة أخرى.',
+            ),
+          ),
+        ),
+      );
+    }
   }
 }
 

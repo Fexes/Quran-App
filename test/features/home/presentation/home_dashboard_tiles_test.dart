@@ -25,21 +25,32 @@ void main() {
     )..addFont(rootBundle.load('assets/fonts/Manrope-Variable.ttf'))).load();
   });
 
-  test(
-    'Home preferences preserve order, allow empty, and ignore unknown IDs',
-    () async {
-      final store = SettingsStore.memory();
-      expect(HomeTile.fromIds(store.homeTileIds), HomeTile.defaults);
-      await store.setHomeTileIds(['qibla', 'fasting', 'qibla', 'future-tile']);
-      final restored = SettingsStore.memory(store.exportSnapshot());
-      expect(HomeTile.fromIds(restored.homeTileIds), [
-        HomeTile.qibla,
-        HomeTile.fasting,
-      ]);
-      await restored.setHomeTileIds([]);
-      expect(HomeTile.fromIds(restored.homeTileIds), isEmpty);
-    },
-  );
+  test('Home uses the default order until a custom order is saved', () async {
+    final store = SettingsStore.memory();
+    expect(HomeTile.fromIds(store.homeTileIds), [
+      HomeTile.dailyAyah,
+      HomeTile.tasbieh,
+      HomeTile.qibla,
+      HomeTile.bookmarks,
+      HomeTile.notes,
+      HomeTile.todayReadingGoal,
+      HomeTile.fasting,
+      HomeTile.divineNames,
+      HomeTile.prayerJournal,
+      HomeTile.duas,
+      HomeTile.hifz,
+      HomeTile.islamicCalendar,
+      HomeTile.mosques,
+    ]);
+    await store.setHomeTileIds(['qibla', 'fasting', 'qibla', 'future-tile']);
+    final restored = SettingsStore.memory(store.exportSnapshot());
+    expect(HomeTile.fromIds(restored.homeTileIds), [
+      HomeTile.qibla,
+      HomeTile.fasting,
+    ]);
+    await restored.setHomeTileIds([]);
+    expect(HomeTile.fromIds(restored.homeTileIds), isEmpty);
+  });
 
   for (final small in [false, true]) {
     testWidgets(

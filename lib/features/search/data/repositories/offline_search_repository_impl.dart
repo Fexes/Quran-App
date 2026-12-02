@@ -2,9 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
+import 'package:onnxruntime_plus/onnxruntime_plus.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../../../core/search/offline_search_normalizer.dart';
@@ -12,8 +15,10 @@ import '../../../../core/search/search_query_terms.dart';
 import '../../domain/entities/offline_search_result.dart';
 import '../../domain/entities/search_document.dart';
 import '../../domain/repositories/offline_search_repository.dart';
+import '../services/e5_embedder.dart';
 import '../services/offline_search_database.dart';
 import '../services/offline_search_overlay.dart';
+import '../services/smart_search_pack.dart';
 
 /// An app-scoped worker owns keyword/reference databases and local content updates.
 class LocalOfflineSearchRepository implements MutableOfflineSearchRepository {
@@ -21,12 +26,16 @@ class LocalOfflineSearchRepository implements MutableOfflineSearchRepository {
     this.config = const OfflineSearchConfig(),
     Map<String, String>? bundledFiles,
     this.overlayPath,
+    this.smartSearchPack,
   }) : _bundledFiles = bundledFiles == null
            ? null
-           : Map.unmodifiable(bundledFiles);
+           : Map.unmodifiable(bundledFiles) {
+    smartSearchPack?.addRuntimeReleaseCallback(_releaseSmartSearch);
+  }
 
   final OfflineSearchConfig config;
   final String? overlayPath;
+  final SmartSearchPack? smartSearchPack;
   final Map<String, String>? _bundledFiles;
   Future<SendPort>? _workerFuture;
   Isolate? _isolate;
@@ -214,6 +223,7 @@ class LocalOfflineSearchRepository implements MutableOfflineSearchRepository {
         semanticAvailable: false,
       );
     }
+    await smartSearchPack?.load();
     final worker = await _getWorker();
     if (_disposed) throw StateError('Offline search has been closed.');
     if (_pending.length >= 4) {
@@ -222,7 +232,15 @@ class LocalOfflineSearchRepository implements MutableOfflineSearchRepository {
     final id = ++_nextId;
     final completer = Completer<OfflineSearchResponse>();
     _pending[id] = completer;
-    worker.send(_SearchRequest(id, normalized, filter, limit));
+    worker.send(
+      _SearchRequest(
+        id,
+        normalized,
+        filter,
+        limit,
+        smartSearchPack?.installedPath,
+      ),
+    );
     return completer.future;
   }
 
@@ -230,6 +248,7 @@ class LocalOfflineSearchRepository implements MutableOfflineSearchRepository {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    smartSearchPack?.removeRuntimeReleaseCallback(_releaseSmartSearch);
     for (final completer in _pending.values) {
       completer.completeError(StateError('Offline search has been closed.'));
     }
@@ -265,6 +284,21 @@ class LocalOfflineSearchRepository implements MutableOfflineSearchRepository {
     _workerFuture = null;
     _isolate = null;
     _events = null;
+  }
+
+  Future<void> _releaseSmartSearch() async {
+    final future = _workerFuture;
+    if (future == null || _disposed) return;
+    final worker = await future;
+    final reply = ReceivePort();
+    try {
+      worker.send(_ReleaseSmartSearch(reply.sendPort));
+      if (await reply.first.timeout(const Duration(seconds: 15)) != true) {
+        throw StateError('Smart Search files are still in use.');
+      }
+    } finally {
+      reply.close();
+    }
   }
 }
 
@@ -311,11 +345,18 @@ class _SyncReply {
 }
 
 class _SearchRequest {
-  const _SearchRequest(this.id, this.query, this.filter, this.limit);
+  const _SearchRequest(
+    this.id,
+    this.query,
+    this.filter,
+    this.limit,
+    this.smartPath,
+  );
   final int id;
   final String query;
   final OfflineSearchFilter filter;
   final int limit;
+  final String? smartPath;
 }
 
 class _SearchReply {
@@ -338,9 +379,17 @@ class _WorkerStopped {
   const _WorkerStopped();
 }
 
+class _ReleaseSmartSearch {
+  const _ReleaseSmartSearch(this.reply);
+  final SendPort reply;
+}
+
 Future<void> _searchWorker(_WorkerStart start) async {
   OfflineSearchDatabase? database;
   OfflineSearchOverlay? overlay;
+  E5Embedder? embedder;
+  String? modelPath;
+  var ortInitialized = false;
   final receive = ReceivePort();
   String? startupError;
   try {
@@ -370,6 +419,22 @@ Future<void> _searchWorker(_WorkerStart start) async {
     start.reply.send(receive.sendPort);
     await for (final request in receive) {
       if (request is _StopWorker) break;
+      if (request is _ReleaseSmartSearch) {
+        try {
+          embedder?.dispose();
+          embedder = null;
+          modelPath = null;
+          database.detachSmartVectors();
+          if (ortInitialized) {
+            OrtEnv.instance.release();
+            ortInitialized = false;
+          }
+          request.reply.send(true);
+        } catch (_) {
+          request.reply.send(false);
+        }
+        continue;
+      }
       if (request is _RevisionRequest) {
         start.reply.send(
           _RevisionReply(request.id, overlay.completedSourceRevisions),
@@ -458,6 +523,65 @@ Future<void> _searchWorker(_WorkerStart start) async {
           start.config.candidateLimit,
         );
         final keywordMs = step.elapsedMilliseconds;
+        String? warning;
+        var semantic = const <int, double>{};
+        var semanticMs = 0;
+        var semanticAvailable = false;
+        final smartPath = request.smartPath;
+        if (smartPath != null &&
+            request.filter != OfflineSearchFilter.notes &&
+            request.filter != OfflineSearchFilter.saved &&
+            request.filter != OfflineSearchFilter.timings) {
+          step
+            ..reset()
+            ..start();
+          try {
+            if (modelPath != smartPath) {
+              embedder?.dispose();
+              embedder = null;
+              modelPath = smartPath;
+              database.detachSmartVectors();
+              database.attachSmartVectors('$smartPath/vectors.sqlite');
+              if (!ortInitialized) {
+                OrtEnv.instance.init();
+                ortInitialized = true;
+              }
+              final model = E5Embedder(
+                modelPath: '$smartPath/model.int8.onnx',
+                tokenizerPath: '$smartPath/tokenizer.json',
+                threads: start.config.inferenceThreads,
+              );
+              try {
+                model.verifyTokenizerParity('$smartPath/tokenizer_parity.json');
+                embedder = model;
+              } catch (_) {
+                model.dispose();
+                rethrow;
+              }
+            }
+            if (embedder case final model?) {
+              var vector = model.embedQuery(request.query);
+              if (analysis.isQuestion &&
+                  analysis.conceptIds.isNotEmpty &&
+                  analysis.semanticFocus.isNotEmpty &&
+                  analysis.semanticFocus !=
+                      OfflineSearchNormalizer.keyword(request.query)) {
+                vector = _blendQueryVectors(
+                  vector,
+                  model.embedQuery(analysis.semanticFocus),
+                );
+              }
+              semantic = database.vectorScores(vector, request.filter);
+              semanticAvailable = true;
+            }
+          } catch (_) {
+            // Queries can still run against the keyword and reference indexes.
+          }
+          if (!semanticAvailable) {
+            warning = 'Smart Search is unavailable. Showing basic results.';
+          }
+          semanticMs = step.elapsedMilliseconds;
+        }
         step
           ..reset()
           ..start();
@@ -467,6 +591,7 @@ Future<void> _searchWorker(_WorkerStart start) async {
           analysis,
           keyword,
           localKeyword,
+          semantic,
           start.config,
           request.limit,
         );
@@ -475,9 +600,11 @@ Future<void> _searchWorker(_WorkerStart start) async {
             request.id,
             response: OfflineSearchResponse(
               hits: hits,
-              semanticAvailable: false,
+              semanticAvailable: semanticAvailable,
+              warning: warning,
               timingsMs: {
                 'keyword': keywordMs,
+                if (smartPath != null) 'semantic': semanticMs,
                 'ranking': step.elapsedMilliseconds,
                 'total': total.elapsedMilliseconds,
               },
@@ -493,6 +620,8 @@ Future<void> _searchWorker(_WorkerStart start) async {
   } catch (_) {
     startupError = 'The keyword search package could not be opened.';
   } finally {
+    embedder?.dispose();
+    if (ortInitialized) OrtEnv.instance.release();
     database?.dispose();
     overlay?.dispose();
     receive.close();
@@ -511,10 +640,11 @@ List<OfflineSearchHit> _federatedResults(
   SearchQueryAnalysis analysis,
   Map<int, double> keyword,
   Map<int, double> localKeyword,
+  Map<int, double> semantic,
   OfflineSearchConfig config,
   int limit,
 ) {
-  final baseIds = keyword.keys.toSet();
+  final baseIds = {...keyword.keys, ...semantic.keys};
   // Preserve the database-ID association without relying on retrieval row order.
   final baseById = <int, OfflineSearchPassage>{};
   final retrieved = database.retrieve([
@@ -530,42 +660,26 @@ List<OfflineSearchHit> _federatedResults(
   };
   final baseEvidence = {
     for (final entry in baseById.entries)
-      entry.key: keyword.containsKey(entry.key)
-          ? _queryEvidence(analysis, entry.value)
-          : const SearchQueryEvidence(0, 0, 0),
+      entry.key: _queryEvidence(analysis, entry.value),
   };
-  final localEvidence = {
-    for (final entry in local.entries)
-      entry.key: localKeyword.containsKey(entry.key)
-          ? _queryEvidence(analysis, entry.value)
-          : const SearchQueryEvidence(0, 0, 0),
-  };
-  final baseCoverage = {
-    for (final entry in baseEvidence.entries) entry.key: entry.value.coverage,
-  };
-  final localCoverage = {
-    for (final entry in localEvidence.entries) entry.key: entry.value.coverage,
-  };
+  final localEvidence = local.map(
+    (id, passage) => MapEntry(id, _queryEvidence(analysis, passage)),
+  );
   final surfaceEvidence = {
     for (final entry in baseById.entries)
       entry.value.canonicalId: baseEvidence[entry.key]!,
   };
-  final surfaceScores = {
-    for (final entry in baseById.entries)
-      entry.value.canonicalId: baseCoverage[entry.key]!,
-  };
   for (final entry in local.entries) {
     final passage = entry.value;
     final existing = passages[passage.canonicalId];
-    final coverage = localCoverage[entry.key]!;
+    final evidence = localEvidence[entry.key]!;
     if (existing == null) {
       passages[passage.canonicalId] = passage;
-      surfaceScores[passage.canonicalId] = coverage;
-      surfaceEvidence[passage.canonicalId] = localEvidence[entry.key]!;
-    } else if (coverage > surfaceScores[passage.canonicalId]!) {
+      surfaceEvidence[passage.canonicalId] = evidence;
+    } else if (_lexicalRelevance(evidence) >
+        _lexicalRelevance(surfaceEvidence[passage.canonicalId]!)) {
       passages[passage.canonicalId] = _withOriginal(passage, existing);
-      surfaceScores[passage.canonicalId] = coverage;
-      surfaceEvidence[passage.canonicalId] = localEvidence[entry.key]!;
+      surfaceEvidence[passage.canonicalId] = evidence;
     } else {
       passages[passage.canonicalId] = _mergePassages(existing, [passage]);
     }
@@ -575,39 +689,25 @@ List<OfflineSearchHit> _federatedResults(
     Map<int, double> scores,
     Map<int, OfflineSearchPassage> documents,
     Map<String, double> target, {
-    Map<int, double>? lexical,
     Map<int, SearchQueryEvidence>? evidence,
   }) {
     for (final entry in scores.entries) {
       final passage = documents[entry.key];
       if (passage == null) continue;
-      if (lexical != null && lexical[entry.key]! <= 0) continue;
+      final match = evidence?[entry.key];
+      if (match != null && match.coverage <= 0 && !match.exactPhrase) continue;
       // FTS statistics differ between the shipped and personal databases.
       // Rank lexical coverage consistently across both, then use local BM25.
-      final score = lexical != null
-          ? lexical[entry.key]! +
-                (evidence?[entry.key]?.compactness ?? 0) * 0.02 +
-                entry.value / (entry.value + 1) * 0.01
+      final score = match != null
+          ? _lexicalRelevance(match) + entry.value / (entry.value + 1) * 0.01
           : entry.value;
       final old = target[passage.canonicalId];
       if (old == null || score > old) target[passage.canonicalId] = score;
     }
   }
 
-  add(
-    keyword,
-    baseById,
-    keywordRanks,
-    lexical: baseCoverage,
-    evidence: baseEvidence,
-  );
-  add(
-    localKeyword,
-    local,
-    keywordRanks,
-    lexical: localCoverage,
-    evidence: localEvidence,
-  );
+  add(keyword, baseById, keywordRanks, evidence: baseEvidence);
+  add(localKeyword, local, keywordRanks, evidence: localEvidence);
   List<String> ranked(Map<String, double> scores) {
     final ids = scores.keys.toList()
       ..sort((a, b) {
@@ -629,22 +729,22 @@ List<OfflineSearchHit> _federatedResults(
   }
 
   fuse(ranked(keywordRanks), config.keywordWeight);
-  // Downweight keyword candidates that miss the question's actual topic.
-  // Coverage and compactness remain comparable across both keyword indexes.
-  if (analysis.conceptIds.isNotEmpty) {
-    for (final id in fused.keys.toList()) {
-      final coverage = surfaceScores[id] ?? 0;
-      var factor = 0.55 + 0.45 * coverage;
-      final evidence = surfaceEvidence[id];
-      if (analysis.isQuestion &&
-          analysis.conceptIds.length >= 2 &&
-          evidence != null) {
-        factor *=
-            0.3 + 0.7 * evidence.conceptCoverage * evidence.conceptCoverage;
-        factor *= 0.65 + 0.35 * evidence.compactness;
-      }
-      fused[id] = fused[id]! * factor;
+  final vectorRanks = <String, double>{};
+  add(semantic, baseById, vectorRanks);
+  fuse(ranked(vectorRanks), config.semanticWeight);
+  final conceptCount = analysis.conceptIds.length;
+  for (final id in fused.keys.toList()) {
+    final evidence = surfaceEvidence[id]!;
+    var factor = 1 + 0.22 * evidence.originalCoverage;
+    if (conceptCount > 0) {
+      factor *= 0.55 + 0.45 * evidence.coverage;
     }
+    if (conceptCount > 1) {
+      factor *= 0.4 + 0.6 * evidence.conceptCoverage * evidence.conceptCoverage;
+    }
+    factor *= 1 + 0.2 * evidence.compactness;
+    if (evidence.exactPhrase) factor *= 2.5;
+    fused[id] = fused[id]! * factor;
   }
   final ids = fused.keys.toList()
     ..sort((a, b) {
@@ -668,11 +768,46 @@ SearchQueryEvidence _queryEvidence(
   SearchQueryAnalysis analysis,
   OfflineSearchPassage passage,
 ) {
-  return analysis.evidence(
-    '${passage.kind == 'azkar' ? 'supplication ' : ''}'
-    '${passage.title} ${passage.arabic} ${passage.body} '
-    '${passage.translations.map((t) => t.text).join(' ')}',
-  );
+  // A match should come from one source text. Shared collection names and
+  // concatenated translations can make unrelated words look connected.
+  final azkarHeading = passage.kind == 'azkar'
+      ? 'supplication ${passage.title} '
+      : '';
+  final texts = {
+    if (passage.kind != 'quran' && passage.kind != 'hadith') passage.title,
+    passage.arabic,
+    passage.body,
+    for (final translation in passage.translations) translation.text,
+  };
+  var best = const SearchQueryEvidence(0, 0, 0);
+  for (final text in texts) {
+    if (text.isEmpty) continue;
+    final evidence = analysis.evidence('$azkarHeading$text');
+    if (_lexicalRelevance(evidence) > _lexicalRelevance(best)) best = evidence;
+  }
+  return best;
+}
+
+double _lexicalRelevance(SearchQueryEvidence evidence) =>
+    evidence.coverage +
+    0.22 * evidence.originalCoverage +
+    0.14 * evidence.compactness +
+    (evidence.exactPhrase ? 2 : 0);
+
+Float32List _blendQueryVectors(Float32List original, Float32List focused) {
+  final blended = Float32List(original.length);
+  var norm = 0.0;
+  for (var i = 0; i < original.length; i++) {
+    final value = original[i] * 0.65 + focused[i] * 0.35;
+    blended[i] = value;
+    norm += value * value;
+  }
+  final length = math.sqrt(norm);
+  if (length == 0 || !length.isFinite) return original;
+  for (var i = 0; i < blended.length; i++) {
+    blended[i] /= length;
+  }
+  return blended;
 }
 
 List<OfflineSearchHit> _enrichHits(

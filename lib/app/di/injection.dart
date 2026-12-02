@@ -61,6 +61,7 @@ import '../../features/quran_audio/domain/repositories/quran_word_timing_reposit
 import '../../features/search/data/repositories/local_deep_search_repository.dart';
 import '../../features/search/data/repositories/offline_search_repository_impl.dart';
 import '../../features/search/data/repositories/app_search_repository.dart';
+import '../../features/search/data/services/smart_search_pack.dart';
 import '../../features/search/data/sources/app_search_sources.dart';
 import '../../features/search/data/sources/live_search_source.dart';
 import '../../features/search/domain/repositories/deep_search_repository.dart';
@@ -237,6 +238,7 @@ Future<void> configureDependencies({
         config: AudioServiceConfig(
           androidNotificationChannelId: 'com.coreinfinite.quran.audio',
           androidNotificationChannelName: 'Quran audio',
+          androidNotificationIcon: 'drawable/ic_stat_prayer',
           androidNotificationOngoing: true,
           androidStopForegroundOnPause: true,
         ),
@@ -353,10 +355,15 @@ Future<void> configureDependencies({
       ),
     );
   }
+  if (SmartSearchPack.supportsDevice && !getIt.isRegistered<SmartSearchPack>()) {
+    getIt.registerLazySingleton<SmartSearchPack>(SmartSearchPack.new);
+  }
   if (!getIt.isRegistered<OfflineSearchRepository>()) {
     getIt.registerLazySingleton<OfflineSearchRepository>(
       () => AppSearchRepository(
-        engine: LocalOfflineSearchRepository(),
+        engine: LocalOfflineSearchRepository(
+          smartSearchPack: getIt.isRegistered<SmartSearchPack>() ? getIt() : null,
+        ),
         sources: getIt(),
         live: LiveSearchSource(
           prayerTimes: getIt(),

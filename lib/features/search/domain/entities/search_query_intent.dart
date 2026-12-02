@@ -133,6 +133,13 @@ class SearchQueryIntent {
     'forgetfulness',
     'neighbours',
     'sin',
+    'suspicion',
+    'orphans',
+    'promises',
+    'keeping_commitments',
+    'fairness',
+    'weights_and_measures',
+    'intentions',
     'leaving_home',
   };
 }

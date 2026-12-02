@@ -6,14 +6,12 @@ import 'package:go_router/go_router.dart';
 import '../../../../app/di/injection.dart';
 import '../../../../app/router/app_routes.dart';
 import '../../../../core/theme/quran_theme.dart';
-import '../../../../core/widgets/adaptive_inset_area.dart';
 import '../../../../core/widgets/app_error_view.dart';
 import '../../../../core/widgets/app_loading_view.dart';
 import '../../../../core/widgets/premium_surface.dart';
 import '../../../quran_audio/presentation/widgets/quran_floating_audio_player.dart';
 import '../../../quran/presentation/widgets/quran_translation_text.dart';
 import '../../../../core/widgets/section_header.dart';
-import '../../../../core/widgets/shell_screen_header.dart';
 import '../../../../l10n/gen/app_localizations.dart';
 import '../../../azkar/domain/entities/azkar_category.dart';
 import '../../../azkar/domain/repositories/azkar_repository.dart';
@@ -30,7 +28,11 @@ import '../../../learn/presentation/widgets/learning_guide_sections.dart';
 enum _LibrarySection { hadith, azkar, tools, guide }
 
 class LibraryPage extends StatelessWidget {
-  const LibraryPage({super.key});
+  const LibraryPage({super.key, this.onSubtitleChanged});
+
+  static const defaultSubtitle = 'Hadith collections and daily remembrance.';
+
+  final ValueChanged<String>? onSubtitleChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -45,13 +47,15 @@ class LibraryPage extends StatelessWidget {
               AzkarLibraryCubit(repository: getIt<AzkarRepository>())..load(),
         ),
       ],
-      child: const _LibraryView(),
+      child: _LibraryView(onSubtitleChanged: onSubtitleChanged),
     );
   }
 }
 
 class _LibraryView extends StatefulWidget {
-  const _LibraryView();
+  const _LibraryView({required this.onSubtitleChanged});
+
+  final ValueChanged<String>? onSubtitleChanged;
 
   @override
   State<_LibraryView> createState() => _LibraryViewState();
@@ -69,76 +73,53 @@ class _LibraryViewState extends State<_LibraryView> {
     };
     return DefaultTabController(
       length: _LibrarySection.values.length,
-      child: AdaptiveInsetArea(
-        top: true,
-        bottom: true,
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
-              child: ShellScreenHeader(
-                icon: Icons.local_library_rounded,
-                title: 'Library',
-                subtitle: switch (_section) {
-                  _LibrarySection.tools =>
-                    'Private worship tools and learning utilities.',
-                  _LibrarySection.guide => 'Illustrated guides to worship.',
-                  _ => 'Hadith collections and daily remembrance.',
-                },
-                actions: [
-                  ShellHeaderAction(
-                    icon: Icons.search_rounded,
-                    tooltip: 'Search everything',
-                    onTap: () => context.push(AppRoutes.searchPath()),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: ListView(
-                padding: EdgeInsets.fromLTRB(
-                  18,
-                  0,
-                  18,
-                  QuranFloatingAudioPlayer.scrollInset(context),
-                ),
-                children: [
-                  TabBar(
-                    isScrollable: MediaQuery.textScalerOf(context).scale(16) > 22,
-                    labelColor: QuranTheme.text(context),
-                    unselectedLabelColor: QuranTheme.subText(context),
-                    indicatorColor: QuranTheme.text(context),
-                    tabs: [
-                      const Tab(text: 'Hadith'),
-                      const Tab(text: 'Azkar'),
-                      const Tab(text: 'Tools'),
-                      Tab(text: guideLabel),
-                    ],
-                    onTap: (index) {
-                      setState(() => _section = _LibrarySection.values[index]);
-                    },
-                  ),
-                  const SizedBox(height: 16),
-                  ...switch (_section) {
-                    _LibrarySection.hadith => const [_HadithSection()],
-                    _LibrarySection.azkar => const [_AzkarSection()],
-                    _LibrarySection.tools => const [_WorshipToolsSection()],
-                    _LibrarySection.guide => [
-                      for (
-                        var index = 0;
-                        index < LearningGuideSectionView.sectionCount;
-                        index++
-                      ) ...[
-                        if (index > 0) const SizedBox(height: 30),
-                        LearningGuideSectionView(index: index),
-                      ],
-                    ],
-                  },
-                ],
-              ),
-            ),
-          ],
+      child: ListView(
+        padding: EdgeInsets.fromLTRB(
+          18,
+          0,
+          18,
+          QuranFloatingAudioPlayer.scrollInset(context),
         ),
+        children: [
+          TabBar(
+            isScrollable: MediaQuery.textScalerOf(context).scale(16) > 22,
+            labelColor: QuranTheme.text(context),
+            unselectedLabelColor: QuranTheme.subText(context),
+            indicatorColor: QuranTheme.text(context),
+            tabs: [
+              const Tab(text: 'Hadith'),
+              const Tab(text: 'Azkar'),
+              const Tab(text: 'Tools'),
+              Tab(text: guideLabel),
+            ],
+            onTap: (index) {
+              final section = _LibrarySection.values[index];
+              setState(() => _section = section);
+              widget.onSubtitleChanged?.call(switch (section) {
+                _LibrarySection.tools =>
+                  'Private worship tools and learning utilities.',
+                _LibrarySection.guide => 'Illustrated guides to worship.',
+                _ => LibraryPage.defaultSubtitle,
+              });
+            },
+          ),
+          const SizedBox(height: 16),
+          ...switch (_section) {
+            _LibrarySection.hadith => const [_HadithSection()],
+            _LibrarySection.azkar => const [_AzkarSection()],
+            _LibrarySection.tools => const [_WorshipToolsSection()],
+            _LibrarySection.guide => [
+              for (
+                var index = 0;
+                index < LearningGuideSectionView.sectionCount;
+                index++
+              ) ...[
+                if (index > 0) const SizedBox(height: 30),
+                LearningGuideSectionView(index: index),
+              ],
+            ],
+          },
+        ],
       ),
     );
   }

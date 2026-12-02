@@ -6,10 +6,8 @@ import 'package:go_router/go_router.dart';
 import '../../../../app/di/injection.dart';
 import '../../../../app/router/app_routes.dart';
 import '../../../../core/theme/quran_theme.dart';
-import '../../../../core/widgets/adaptive_inset_area.dart';
 import '../../../../core/widgets/app_error_view.dart';
 import '../../../../core/widgets/app_loading_view.dart';
-import '../../../../core/widgets/shell_screen_header.dart';
 import '../../../../l10n/gen/app_localizations.dart';
 import '../../../quran_audio/presentation/widgets/quran_floating_audio_player.dart';
 import '../../domain/entities/quran_navigation.dart';
@@ -22,7 +20,9 @@ import '../widgets/surah_tile.dart';
 import '../widgets/quran_browse_tile.dart';
 
 class QuranPage extends StatelessWidget {
-  const QuranPage({super.key});
+  const QuranPage({super.key, required this.headerExtent});
+
+  final double headerExtent;
 
   @override
   Widget build(BuildContext context) {
@@ -35,13 +35,15 @@ class QuranPage extends StatelessWidget {
                 ..add(const QuranListStarted()),
         ),
       ],
-      child: const _QuranView(),
+      child: _QuranView(headerExtent: headerExtent),
     );
   }
 }
 
 class _QuranView extends StatefulWidget {
-  const _QuranView();
+  const _QuranView({required this.headerExtent});
+
+  final double headerExtent;
 
   @override
   State<_QuranView> createState() => _QuranViewState();
@@ -158,10 +160,7 @@ class _QuranViewState extends State<_QuranView> {
                 builder: (context, progress, child) => _QuranSectionScrollbar(
                   key: ValueKey(_browseKind),
                   viewportHeight: constraints.maxHeight,
-                  topInset:
-                      MediaQuery.paddingOf(this.context).top +
-                      34 +
-                      ShellScreenHeader.height(context),
+                  topInset: widget.headerExtent,
                   itemCount: itemCount,
                   sectionLabel: _structureKindLabel(_browseKind),
                   previewLabel: (index) => isSurah
@@ -302,48 +301,21 @@ class _QuranViewState extends State<_QuranView> {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-
-    return AdaptiveInsetArea(
-      top: true,
-      bottom: true,
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
-            child: ShellScreenHeader(
-              icon: Icons.menu_book_rounded,
-              title: l10n.quranTitle,
-              subtitle: l10n.quranSubtitle,
-              actions: [
-                ShellHeaderAction(
-                  icon: Icons.search_rounded,
-                  tooltip: l10n.searchEverythingTitle,
-                  onTap: () => context.push(AppRoutes.quranSearchPath()),
-                ),
-              ],
-            ),
+    return BlocBuilder<QuranListBloc, QuranListState>(
+      builder: (context, state) {
+        if (_browseKind == QuranStructureKind.surah) {
+          return _browseStack(state);
+        }
+        return FutureBuilder<List<QuranNavigationPoint>>(
+          key: ValueKey(_browseKind),
+          future: _navigationPoints(_browseKind),
+          builder: (context, snapshot) => _browseStack(
+            state,
+            points: snapshot.data,
+            structureError: snapshot.error,
           ),
-          Expanded(
-            child: BlocBuilder<QuranListBloc, QuranListState>(
-              builder: (context, state) {
-                if (_browseKind == QuranStructureKind.surah) {
-                  return _browseStack(state);
-                }
-                return FutureBuilder<List<QuranNavigationPoint>>(
-                  key: ValueKey(_browseKind),
-                  future: _navigationPoints(_browseKind),
-                  builder: (context, snapshot) => _browseStack(
-                    state,
-                    points: snapshot.data,
-                    structureError: snapshot.error,
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 }

@@ -7,6 +7,7 @@ import 'package:quran/app/di/injection.dart';
 import 'package:quran/app/router/app_router.dart';
 import 'package:quran/app/router/app_routes.dart';
 import 'package:quran/core/storage/settings_store.dart';
+import 'package:quran/core/widgets/shell_screen_header.dart';
 import 'package:quran/features/hadith/data/stores/hadeeth_enc_store.dart';
 import 'package:quran/features/hadith/data/stores/hadith_translation_store.dart';
 import 'package:quran/features/hadith/domain/repositories/hadith_repository.dart';
@@ -26,6 +27,7 @@ import 'package:quran/features/quran_audio/data/services/quran_audio_handler.dar
 import 'package:quran/features/quran_audio/data/stores/quran_audio_download_store.dart';
 import 'package:quran/features/quran_audio/data/stores/quran_word_timing_store.dart';
 import 'package:quran/features/quran_audio/domain/entities/quran_audio_download_item.dart';
+import 'package:quran/features/shell/presentation/widgets/app_bottom_nav.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -65,6 +67,55 @@ void main() {
 
     expect(find.text('Assalamu alaikum'), findsOneWidget);
     expect(find.text('Quran'), findsWidgets);
+  });
+
+  testWidgets('tab transitions keep the header controls pinned', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const QuranApp());
+    await _pumpStable(tester);
+
+    final header = find.byType(ShellScreenHeader);
+    final search = find.byTooltip('Search everything');
+    final settings = find.byTooltip('Settings');
+    final searchElement = tester.element(search);
+    final settingsElement = tester.element(settings);
+    final headerBounds = tester.getRect(header);
+    final searchBounds = tester.getRect(search);
+    final settingsBounds = tester.getRect(settings);
+    var previousTitle = 'Assalamu alaikum';
+
+    for (final (tab, title) in [
+      ('Quran', 'Quran'),
+      ('Prayer', 'Prayer'),
+      ('Library', 'Library'),
+      ('Home', 'Assalamu alaikum'),
+    ]) {
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AppBottomNav),
+          matching: find.text(tab),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+
+      expect(
+        find.descendant(of: header, matching: find.text(title)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: header, matching: find.text(previousTitle)),
+        findsOneWidget,
+      );
+      expect(tester.element(search), same(searchElement));
+      expect(tester.element(settings), same(settingsElement));
+      expect(tester.getRect(header), headerBounds);
+      expect(tester.getRect(search), searchBounds);
+      expect(tester.getRect(settings), settingsBounds);
+      await tester.pump(const Duration(milliseconds: 240));
+      previousTitle = title;
+    }
   });
 
   testWidgets('library tab shows hadith and azkar content', (tester) async {

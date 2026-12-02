@@ -1,9 +1,12 @@
+import '../../../../core/content/quran_content_distribution.dart';
+
 class SurahImageCatalog {
   const SurahImageCatalog._();
 
   static const int firstSurah = 1;
   static const int lastSurah = 114;
-  static const String baseUrl = 'http://coreinfinite.tech/quran_cover';
+  static const String baseUrl =
+      '${QuranContentDistribution.releaseBase}/content-v1';
 
   static int normalize(int surahNumber) {
     return surahNumber.clamp(firstSurah, lastSurah).toInt();

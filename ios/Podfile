@@ -30,6 +30,10 @@ flutter_ios_podfile_setup
 target 'Runner' do
   use_frameworks! :linkage => :static
 
+  # Keep the pinned runtime fetchable after the original CocoaPods URLs expired.
+  pod 'onnxruntime-c', :podspec => 'SmartSearchRuntime/onnxruntime-c.podspec.json'
+  pod 'onnxruntime-objc', :podspec => 'SmartSearchRuntime/onnxruntime-objc.podspec.json'
+
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
   target 'RunnerTests' do
     inherit! :search_paths

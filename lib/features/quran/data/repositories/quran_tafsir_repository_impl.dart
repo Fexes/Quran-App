@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import '../../../../core/content/content_cache_policy.dart';
 import '../../domain/entities/quran_tafsir.dart';
 import '../../domain/repositories/quran_tafsir_repository.dart';
+import '../services/quran_enc_release_packs.dart';
 import '../stores/quran_tafsir_store.dart';
 
 typedef QuranTafsirResourcesFetcher = Future<Map<String, Object?>> Function();
@@ -33,13 +34,26 @@ class QuranTafsirRepositoryImpl
     QuranSurahTafsirFetcher? surahTafsirFetcher,
   }) : _store = store,
        _resourcesFetcher = resourcesFetcher ?? _fetchResourcesJson,
+       _includeReleaseEdition =
+           resourcesFetcher == null &&
+           verseTafsirFetcher == null &&
+           surahTafsirFetcher == null,
        _verseTafsirFetcher = verseTafsirFetcher ?? _fetchVerseTafsirJson,
        _surahTafsirFetcher = surahTafsirFetcher ?? _fetchSurahTafsirJson;
 
   final QuranTafsirStore _store;
   final QuranTafsirResourcesFetcher _resourcesFetcher;
+  final bool _includeReleaseEdition;
   final QuranVerseTafsirFetcher _verseTafsirFetcher;
   final QuranSurahTafsirFetcher _surahTafsirFetcher;
+
+  static const _releaseEdition = QuranTafsirResource(
+    id: 1002001,
+    languageName: 'arabic',
+    name: 'Al-Muyassar (QuranEnc)',
+    authorName: 'King Fahd Quran Printing Complex',
+    slug: 'quranenc-arabic-moyassar',
+  );
 
   static const contentCachePolicy = ContentCachePolicy.quranFoundation;
 
@@ -358,7 +372,7 @@ class QuranTafsirRepositoryImpl
   Future<List<QuranTafsirResource>> _resources() async {
     final cached = _store.catalog(cachePolicy: contentCachePolicy);
     if (cached.isNotEmpty) {
-      return cached;
+      return _withReleaseEdition(cached);
     }
     await _store.purgeExpired(cachePolicy: contentCachePolicy);
     try {
@@ -366,13 +380,17 @@ class QuranTafsirRepositoryImpl
       final resources = parseResources(json);
       if (resources.isNotEmpty) {
         await _store.saveCatalog(resources);
-        return resources;
+        return _withReleaseEdition(resources);
       }
     } catch (_) {
       // Use bundled fallback below.
     }
-    return fallbackTafsirResources;
+    return _withReleaseEdition(fallbackTafsirResources);
   }
+
+  List<QuranTafsirResource> _withReleaseEdition(
+    List<QuranTafsirResource> resources,
+  ) => _includeReleaseEdition ? [...resources, _releaseEdition] : resources;
 
   static List<QuranTafsirResource> parseResources(Map<dynamic, dynamic> json) {
     final raw = json['tafsirs'];
@@ -495,6 +513,14 @@ class QuranTafsirRepositoryImpl
     required int resourceId,
     required String verseKey,
   }) async {
+    if (resourceId == _releaseEdition.id) {
+      final chapter = int.parse(verseKey.split(':').first);
+      final entries = await _releaseTafsirs(chapter);
+      for (final entry in entries) {
+        if (entry['verse_key'] == verseKey) return {'tafsir': entry};
+      }
+      return const {};
+    }
     final uri = Uri.https(
       'api.quran.com',
       '/api/v4/tafsirs/$resourceId/by_ayah/$verseKey',
@@ -507,6 +533,9 @@ class QuranTafsirRepositoryImpl
     required int surahNumber,
     required int page,
   }) async {
+    if (resourceId == _releaseEdition.id) {
+      return {'tafsirs': await _releaseTafsirs(surahNumber)};
+    }
     final uri = Uri.https(
       'api.quran.com',
       '/api/v4/tafsirs/$resourceId/by_chapter/$surahNumber',
@@ -517,6 +546,24 @@ class QuranTafsirRepositoryImpl
       },
     );
     return _getJson(uri);
+  }
+
+  static Future<List<Map<String, Object?>>> _releaseTafsirs(int chapter) async {
+    final verses = await QuranEncReleasePacks.instance.chapter(
+      'arabic_moyassar',
+      chapter,
+    );
+    return [
+      for (final verse in verses)
+        {
+          'verse_key': '${verse['sura']}:${verse['aya']}',
+          'text': verse['translation'],
+          'resource_id': _releaseEdition.id,
+          'resource_name': _releaseEdition.name,
+          'language_name': _releaseEdition.languageName,
+          'slug': _releaseEdition.slug,
+        },
+    ];
   }
 
   static Future<Map<String, Object?>> _getJson(Uri uri) async {

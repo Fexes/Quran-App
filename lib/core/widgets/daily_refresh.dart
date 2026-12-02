@@ -6,12 +6,12 @@ import 'package:timezone/timezone.dart' as tz;
 class DailyRefresh extends StatefulWidget {
   const DailyRefresh({
     super.key,
-    required this.onRefresh,
+    this.onRefresh,
     required this.builder,
     this.timeZone,
   });
 
-  final Future<void> Function() onRefresh;
+  final Future<void> Function()? onRefresh;
   final WidgetBuilder builder;
   final String Function()? timeZone;
 
@@ -60,7 +60,7 @@ class _DailyRefreshState extends State<DailyRefresh>
     }
     _refreshing = true;
     try {
-      await widget.onRefresh();
+      await widget.onRefresh?.call();
       _date = _now();
       if (mounted) setState(() {});
     } catch (error) {

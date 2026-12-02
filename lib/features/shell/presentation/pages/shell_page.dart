@@ -1,9 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 
+import '../../../../app/router/app_routes.dart';
+import '../../../../core/widgets/daily_refresh.dart';
 import '../../../../core/widgets/header_pattern_backdrop.dart';
 import '../../../../core/widgets/scroll_under_header_shadow.dart';
 import '../../../../core/widgets/shell_screen_header.dart';
+import '../../../../l10n/gen/app_localizations.dart';
 
 import '../../../home/presentation/pages/home_page.dart';
 import '../../../library/presentation/pages/library_page.dart';
@@ -14,51 +19,105 @@ import '../bloc/shell_cubit.dart';
 import '../bloc/shell_state.dart';
 import '../widgets/app_bottom_nav.dart';
 
-class ShellPage extends StatelessWidget {
+class ShellPage extends StatefulWidget {
   const ShellPage({super.key});
+
+  @override
+  State<ShellPage> createState() => _ShellPageState();
+}
+
+class _ShellPageState extends State<ShellPage> {
+  String _librarySubtitle = LibraryPage.defaultSubtitle;
+
+  void _updateLibrarySubtitle(String subtitle) {
+    if (_librarySubtitle == subtitle) return;
+    setState(() => _librarySubtitle = subtitle);
+  }
+
+  Widget _buildHeader(BuildContext context, ShellDestination destination) {
+    final l10n = AppLocalizations.of(context);
+    final (icon, title, subtitle) = switch (destination) {
+      ShellDestination.home => (
+        Icons.home_rounded,
+        'Assalamu alaikum',
+        DateFormat('EEEE, d MMMM').format(DateTime.now()),
+      ),
+      ShellDestination.quran => (
+        Icons.menu_book_rounded,
+        l10n.quranTitle,
+        l10n.quranSubtitle,
+      ),
+      ShellDestination.prayer => (
+        Icons.mosque_rounded,
+        l10n.prayerTitle,
+        l10n.prayerSubtitle,
+      ),
+      ShellDestination.library => (
+        Icons.local_library_rounded,
+        l10n.tabLibrary,
+        _librarySubtitle,
+      ),
+    };
+    return ShellScreenHeader(
+      icon: icon,
+      title: title,
+      subtitle: subtitle,
+      onSearch: () => context.push(AppRoutes.searchPath()),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     return BlocBuilder<ShellCubit, ShellState>(
       builder: (context, state) {
+        final headerPadding = EdgeInsets.fromLTRB(
+          18,
+          MediaQuery.paddingOf(context).top + 18,
+          18,
+          16,
+        );
         final headerExtent =
-            MediaQuery.paddingOf(context).top +
-            18 +
-            ShellScreenHeader.height(context) +
-            16;
+            headerPadding.vertical + ShellScreenHeader.height(context);
         return Scaffold(
           body: Column(
             children: [
+              Stack(
+                children: [
+                  const Positioned.fill(child: HeaderPatternBackdrop()),
+                  Padding(
+                    padding: headerPadding,
+                    child: DailyRefresh(
+                      builder: (context) =>
+                          _buildHeader(context, state.destination),
+                    ),
+                  ),
+                ],
+              ),
               Expanded(
                 child: MediaQuery.removePadding(
                   context: context,
+                  removeTop: true,
                   removeBottom: true,
                   child: Stack(
                     children: [
-                      Positioned(
-                        top: 0,
-                        left: 0,
-                        right: 0,
-                        // Match the safe area and the tabs’ header padding.
-                        height: headerExtent,
-                        child: const HeaderPatternBackdrop(),
-                      ),
                       Positioned.fill(
                         child: _ShellTabTransition(
                           index: state.index,
                           child: IndexedStack(
                             index: state.index,
                             children: [
-                              for (final (index, page) in const [
-                                HomePage(),
-                                QuranPage(),
-                                PrayerPage(),
-                                LibraryPage(),
+                              for (final (index, page) in [
+                                const HomePage(),
+                                QuranPage(headerExtent: headerExtent),
+                                const PrayerPage(),
+                                LibraryPage(
+                                  onSubtitleChanged: _updateLibrarySubtitle,
+                                ),
                               ].indexed)
                                 TickerMode(
                                   enabled: index == state.index,
                                   child: ScrollUnderHeaderShadow(
-                                    headerExtent: headerExtent,
+                                    headerExtent: 0,
                                     child: page,
                                   ),
                                 ),

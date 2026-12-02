@@ -101,6 +101,19 @@ void main() {
       );
     });
 
+    test('retrieves remembered wording while preserving negation', () {
+      final query = SearchQueryTerms.analyze('Do not get angry');
+      expect(query.ftsExpressions.first, 'body : "do not get angry"');
+      expect(
+        query.evidence('He said, “Do not get angry.”').exactPhrase,
+        isTrue,
+      );
+      expect(
+        query.evidence('When you get angry, sit down.').exactPhrase,
+        isFalse,
+      );
+    });
+
     test('reserves every topic before spending the expansion budget', () {
       const topics = [
         'parents',
@@ -208,6 +221,11 @@ void main() {
         'saved': 'محفوظ',
         'widgets': 'ویجٹ',
         'timings': 'اوقات',
+        'backbiting': 'وَلَا يَغْتَب',
+        'negative assumptions': 'بدگمانی',
+        'seeking permission': 'تَسْتَأْنِسُوا',
+        'orphans': 'ٱلْيَتَامَىٰ',
+        'without water': 'لَمْ تَجِدُوا مَاءً',
       };
       for (final entry in examples.entries) {
         expect(

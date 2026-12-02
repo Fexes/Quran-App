@@ -67,7 +67,7 @@
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Quran uses your location to find accurate prayer times, Qibla direction, and true compass heading.</string>
+	<string>Quran uses your location to find nearby mosques, accurate prayer times, Qibla direction, and true compass heading.</string>
 	<key>NSMotionUsageDescription</key>
 	<string>Quran uses motion and compass sensors to keep Qibla direction stable as you turn your phone.</string>
 	<key>NSAppTransportSecurity</key>

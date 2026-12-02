@@ -51,6 +51,14 @@ PODS:
   - just_audio (0.0.1):
     - Flutter
     - FlutterMacOS
+  - onnxruntime-c (1.15.1)
+  - onnxruntime-objc (1.15.1):
+    - onnxruntime-objc/Core (= 1.15.1)
+  - onnxruntime-objc/Core (1.15.1):
+    - onnxruntime-c (= 1.15.1)
+  - onnxruntime_plus (1.4.3):
+    - Flutter
+    - onnxruntime-objc (= 1.15.1)
   - package_info_plus (0.4.5):
     - Flutter
   - SDWebImage (5.21.7):
@@ -77,6 +85,9 @@ DEPENDENCIES:
   - flutter_local_notifications (from `.symlinks/plugins/flutter_local_notifications/ios`)
   - geolocator_apple (from `.symlinks/plugins/geolocator_apple/darwin`)
   - just_audio (from `.symlinks/plugins/just_audio/darwin`)
+  - onnxruntime-c (from `SmartSearchRuntime/onnxruntime-c.podspec.json`)
+  - onnxruntime-objc (from `SmartSearchRuntime/onnxruntime-objc.podspec.json`)
+  - onnxruntime_plus (from `.symlinks/plugins/onnxruntime_plus/ios`)
   - package_info_plus (from `.symlinks/plugins/package_info_plus/ios`)
   - share_plus (from `.symlinks/plugins/share_plus/ios`)
   - sqflite_darwin (from `.symlinks/plugins/sqflite_darwin/darwin`)
@@ -109,6 +120,12 @@ EXTERNAL SOURCES:
     :path: ".symlinks/plugins/geolocator_apple/darwin"
   just_audio:
     :path: ".symlinks/plugins/just_audio/darwin"
+  onnxruntime-c:
+    :podspec: SmartSearchRuntime/onnxruntime-c.podspec.json
+  onnxruntime-objc:
+    :podspec: SmartSearchRuntime/onnxruntime-objc.podspec.json
+  onnxruntime_plus:
+    :path: ".symlinks/plugins/onnxruntime_plus/ios"
   package_info_plus:
     :path: ".symlinks/plugins/package_info_plus/ios"
   share_plus:
@@ -128,10 +145,13 @@ SPEC CHECKSUMS:
   DKImagePickerController: 946cec48c7873164274ecc4624d19e3da4c1ef3c
   DKPhotoGallery: b3834fecb755ee09a593d7c9e389d8b5d6deed60
   file_picker: a0560bc09d61de87f12d246fc47d2119e6ef37be
-  Flutter: cabc95a1d2626b1b06e7179b784ebcf0c0cde467
+  Flutter: 71a624a5bc0c04062bf19101d501e466baf2fb47
   flutter_local_notifications: 643a3eda1ce1c0599413ca31672536d423dee214
   geolocator_apple: ab36aa0e8b7d7a2d7639b3b4e48308394e8cef5e
   just_audio: 4e391f57b79cad2b0674030a00453ca5ce817eed
+  onnxruntime-c: f239394dda6ab3dcd95b7195268f3095550a83c1
+  onnxruntime-objc: ad8c024d46fdc30f3867663a969ea300aee6eae8
+  onnxruntime_plus: db02b4f5d88fe1ad4f972417ce8f26ad4cae2927
   package_info_plus: af8e2ca6888548050f16fa2f1938db7b5a5df499
   SDWebImage: e9fc87c1aab89a8ab1bbd74eba378c6f53be8abf
   share_plus: 50da8cb520a8f0f65671c6c6a99b3617ed10a58a
@@ -140,6 +160,6 @@ SPEC CHECKSUMS:
   url_launcher_ios: 7a95fa5b60cc718a708b8f2966718e93db0cef1b
   workmanager_apple: 1fc2a64e6a63ed3540fbb91b65f0c0d501881248
 
-PODFILE CHECKSUM: 5bf820efd498eb705b80620fc2fa4fe49d3bf580
+PODFILE CHECKSUM: 84ab817883aa11f17d3ddf6c66080123533787b2
 
 COCOAPODS: 1.16.2

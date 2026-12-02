@@ -8,19 +8,19 @@ void main() {
   test('surah image catalog maps valid and invalid surah numbers safely', () {
     expect(
       SurahImageCatalog.imageUrlFor(1),
-      'http://coreinfinite.tech/quran_cover/cover_1.jpeg',
+      'https://github.com/Fexes/Quran-Content/releases/download/content-v1/cover_1.jpeg',
     );
     expect(
       SurahImageCatalog.imageUrlFor(114),
-      'http://coreinfinite.tech/quran_cover/cover_114.jpeg',
+      'https://github.com/Fexes/Quran-Content/releases/download/content-v1/cover_114.jpeg',
     );
     expect(
       SurahImageCatalog.imageUrlFor(0),
-      'http://coreinfinite.tech/quran_cover/cover_1.jpeg',
+      'https://github.com/Fexes/Quran-Content/releases/download/content-v1/cover_1.jpeg',
     );
     expect(
       SurahImageCatalog.imageUrlFor(999),
-      'http://coreinfinite.tech/quran_cover/cover_114.jpeg',
+      'https://github.com/Fexes/Quran-Content/releases/download/content-v1/cover_114.jpeg',
     );
   });
 

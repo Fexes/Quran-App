@@ -31,12 +31,21 @@ abstract final class SearchQueryTerms {
     }
     final focusTokens = _tokens(focus);
     final plan = _scan(focusTokens);
+    final originalTerms = focusTokens.where(_informative).toSet();
+    final phrase =
+        focusTokens.length >= 3 &&
+            focusTokens.length <= 24 &&
+            originalTerms.isNotEmpty
+        ? focusTokens.join(' ')
+        : '';
     final meaningful = <String>[...plan.anchors, ...plan.otherWords];
     final focusText = meaningful.join(' ');
     return SearchQueryAnalysis._(
       isQuestion: isQuestion,
       focusText: focusText,
       semanticFocus: _semanticFocus(focusTokens),
+      originalTerms: originalTerms,
+      phrase: phrase,
       plan: plan,
       keywords: _keywords(focusTokens, plan),
     );
@@ -145,6 +154,7 @@ abstract final class SearchQueryTerms {
     'kya',
   }.map(OfflineSearchNormalizer.keyword).toSet();
   static final _questionScaffolds = <RegExp>[
+    _questionPattern(r'^what does allah (?:say|teach)(?: about| regarding)?\b'),
     _questionPattern(
       r'\b(?:what (?:does|do)|according to|in|from) (?:the )?(?:holy )?(?:quran|koran|hadiths?|sunnah|islam)(?: and (?:the )?(?:quran|hadiths?|sunnah))?(?: say| says| teach| teaches)?(?: about| regarding| on)?\b',
     ),
@@ -308,7 +318,7 @@ abstract final class SearchQueryTerms {
     ),
     _Concept(
       'gratitude',
-      'gratitude|grateful|thankful|thankfulness|thanks|thank|شكر|الشكر|شاكر|شاكرين|تشكرون|شکر|شکریہ|شکرگزار|shukr|shukar|shukriya',
+      'gratitude|grateful|thankful|thankfulness|thanks|thank|شكر|شكرتم|الشكر|شاكر|شاكرين|تشكرون|شکر|شکریہ|شکرگزار|shukr|shukar|shukriya',
       ['grateful', 'شكر', 'شکر', 'gratitude', 'thankful', 'تشكرون'],
     ),
     _Concept(
@@ -399,8 +409,8 @@ abstract final class SearchQueryTerms {
     ),
     _Concept(
       'anger',
-      'anger|angry|rage|temper|غضب|الغضب|غاضب|غيظ|الغيظ|غصہ|غصے|gussa|ghussa',
-      ['anger', 'غضب', 'غصہ', 'angry', 'غيظ'],
+      'anger|angry|rage|temper|غضب|الغضب|تغضب|غاضب|غيظ|الغيظ|غصہ|غصے|gussa|ghussa',
+      ['anger', 'غضب', 'غصہ', 'angry', 'تغضب', 'غيظ'],
     ),
     _Concept(
       'kindness',
@@ -439,8 +449,16 @@ abstract final class SearchQueryTerms {
     ),
     _Concept(
       'ablution',
-      'ablution|ablutions|wudu|wudhu|wudoo|وضوء|الوضوء|وضو|wuzu|wuzoo',
-      ['ablution', 'وضوء', 'وضو', 'wudu', 'الوضوء', 'wudhu'],
+      'ablution|ablutions|wudu|wudhu|wudoo|wash your faces|wash your forearms|فاغسلوا|وضوء|الوضوء|وضو|wuzu|wuzoo',
+      [
+        'ablution',
+        'وضوء',
+        'وضو',
+        'wudu',
+        'فاغسلوا',
+        'wash your faces',
+        'الوضوء',
+      ],
     ),
     _Concept(
       'forgetfulness',
@@ -528,8 +546,122 @@ abstract final class SearchQueryTerms {
     ),
     _Concept(
       'gossip',
-      'gossip|gossiping|backbiting|backbite|slander|slandering|غيبة|الغيبة|نميمة|النميمة|غیبت|چغلی|gheebat|ghebat|ghibat|chugli',
-      ['backbiting', 'غيبة', 'غیبت', 'gossip', 'slander', 'چغلی'],
+      'gossip|gossiping|backbiting|backbite|slander|slandering|behind someones back|behind someone s back|behind their back|غيبة|الغيبة|يغتب|نميمة|النميمة|غیبت|چغلی|gheebat|ghebat|ghibat|chugli',
+      ['backbiting', 'يغتب', 'غیبت', 'backbite', 'gossip', 'غيبة', 'slander'],
+    ),
+    _Concept(
+      'suspicion',
+      'suspicion|suspicions|suspicious|negative assumption|negative assumptions|بدگمانی|بد گمانی|سوء الظن|الظن|badgumani|bad gumani',
+      ['suspicion', 'الظن', 'بدگمانی', 'negative assumption', 'سوء الظن'],
+    ),
+    _Concept(
+      'orphans',
+      'orphan|orphans|orphaned|يتيم|اليتيم|يتيما|اليتامي|يتامي|یتیم|یتیموں|yateem|yateemon',
+      ['orphan', 'اليتيم', 'یتیم', 'orphans', 'اليتامي'],
+    ),
+    _Concept(
+      'permission',
+      'permission|seek permission|seeking permission|asking permission|consent|ascertain welcome|اذن|الاذن|تستانسوا|يستاذن|اذنوا|اجازت|ijazat',
+      ['permission', 'تستانسوا', 'اجازت', 'consent', 'ascertain welcome'],
+    ),
+    _Concept(
+      'dwellings',
+      'home|homes|house|houses|dwelling|dwellings|بيت|البيت|بيوت|بيوتا|بيوتكم|البيوت|گھر|ghar',
+      ['house', 'بيوت', 'گھر', 'houses', 'home', 'بيوتا', 'بيوتكم'],
+    ),
+    _Concept(
+      'entering',
+      'enter|enters|entered|entering|entry|go inside|دخول|الدخول|تدخلوا|يدخل|دخل|داخل ہونا|داخل ہونے|dakhil hona',
+      ['enter', 'تدخلوا', 'داخل ہونا', 'entering', 'دخول', 'go inside'],
+    ),
+    _Concept(
+      'keeping_commitments',
+      'fulfill|fulfil|fulfills|fulfils|fulfilling|keep your word|keep promises|keep a promise|faithful|honor commitments|honour commitments|attentive|اوفوا|واوفوا|يوفون|اوفى|راعون|وفا کرنا|وعدہ نبھانا|wada nibhana',
+      ['fulfill', 'اوفوا', 'وفا کرنا', 'fulfil', 'faithful', 'راعون'],
+    ),
+    _Concept(
+      'promises',
+      'promise|promises|agreement|agreements|pledge|pledges|covenant|covenants|contract|contracts|commitment|commitments|عهد|العهد|بالعهد|عهدهم|وعهدهم|عهود|عقود|وعد|وعده|وعدے|معاہدہ|wada|waada',
+      ['promise', 'العهد', 'وعدہ', 'covenant', 'agreement', 'pledge', 'بالعهد'],
+    ),
+    _Concept(
+      'oaths',
+      'oath|oaths|swear|swears|swore|قسم|اقسام|ايمانكم|الايمان|قسمیں|qasam|qasm',
+      ['oath', 'ايمانكم', 'قسم', 'oaths', 'swear'],
+    ),
+    _Concept(
+      'breaking_commitments',
+      'break|breaking|broke|violate|violating|نقض|تنقضوا|ينقضون|توڑنا|توڑنے',
+      ['breaking', 'تنقضوا', 'توڑنا', 'break', 'violate', 'نقض'],
+    ),
+    _Concept(
+      'water_availability',
+      'no water|without water|cannot find water|find no water|can not find water|unable to find water|no access to water|لم تجدوا ماء|پانی نہ ملے|بغیر پانی|pani na mile',
+      [
+        'find no water',
+        'لم تجدوا ماء',
+        'پانی نہ ملے',
+        'without water',
+        'no water',
+      ],
+    ),
+    _Concept(
+      'dry_ablution',
+      'tayammum|dry ablution|clean earth|clean soil|تيمم|فتيمموا|تیمم',
+      ['dry ablution', 'فتيمموا', 'تیمم', 'tayammum', 'clean earth'],
+    ),
+    _Concept(
+      'verification',
+      'verify|verifies|verifying|verification|investigate|investigation|fact check|confirm|فتبينوا|تبينوا|تحقق|تصدیق|تحقیق|tasdeeq|tehqeeq',
+      ['verify', 'فتبينوا', 'تصدیق', 'investigate', 'confirm', 'تبينوا'],
+    ),
+    _Concept(
+      'news',
+      'news|information|tidings|report|reports|نبا|بنبا|انباء|خبر|اخبار|khabar|khabrein',
+      ['news', 'بنبا', 'خبر', 'information', 'tidings', 'report'],
+    ),
+    _Concept(
+      'increase',
+      'increase|increases|increasing|give you more|give us more|reward with more|ازيدنكم|يزيد|يزيدكم|بڑھا دے|زیادہ دے',
+      ['increase', 'ازيدنكم', 'زیادہ دے', 'give you more', 'يزيدكم'],
+    ),
+    _Concept(
+      'fairness',
+      'justice|justly|fairness|fairly|equitably|being just|be just|عدل|العدل|اعدلوا|تعدلوا|القسط|بالقسط|انصاف|insaf|insaaf',
+      ['justice', 'العدل', 'انصاف', 'fairly', 'being just', 'القسط', 'اعدلوا'],
+    ),
+    _Concept(
+      'hatred',
+      'hate|hated|hatred|dislike|dislikes|disliked|resentment|بغض|البغض|شنان|شنيان|نفرت|ناپسند|nafrat|napasand',
+      ['hatred', 'شنان', 'نفرت', 'dislike', 'hate', 'البغض'],
+    ),
+    _Concept(
+      'weights_and_measures',
+      'weights and measures|weight and measure|cheating in weights|weighing and measuring|give full measure|short measure|weigh|weighed|weighing|weights|measures|الكيل|كيل|كلتم|المطففين|القسطاس|الميزان|وزن|ناپ تول|ناپ اور تول|nap tol',
+      [
+        'full measure',
+        'الكيل',
+        'ناپ تول',
+        'المطففين',
+        'weigh',
+        'الميزان',
+        'القسطاس',
+      ],
+    ),
+    _Concept(
+      'capacity',
+      'capacity|beyond its capacity|beyond what it can bear|beyond what they can bear|bearable|وسع|وسعها|طاقه|طاقتنا|طاقت|استطاعت|taqat',
+      ['capacity', 'وسعها', 'طاقت', 'bearable', 'وسع', 'طاقتنا'],
+    ),
+    _Concept(
+      'intentions',
+      'intention|intentions|intended|motive|motives|niyyah|niyat|niyyat|نية|النية|نيات|النيات|بالنيات|نیت|نیتوں',
+      ['intention', 'النيات', 'نیت', 'intentions', 'motive', 'بالنيات'],
+    ),
+    _Concept(
+      'deeds',
+      'actions|deeds|acts|deed|عمل|اعمال|الاعمال|اعمالهم|افعال|اعمال|aamal|amaal',
+      ['deeds', 'الاعمال', 'اعمال', 'actions', 'acts'],
     ),
     _Concept(
       'loneliness',
@@ -567,15 +699,21 @@ class SearchQueryAnalysis {
     required this.isQuestion,
     required this.focusText,
     required this.semanticFocus,
+    required Set<String> originalTerms,
+    required String phrase,
     required _ConceptPlan plan,
     required this.keywords,
-  }) : _plan = plan;
+  }) : _plan = plan,
+       _originalTerms = originalTerms,
+       _phrase = phrase;
 
   final bool isQuestion;
   final String focusText;
   final String semanticFocus;
   final List<String> keywords;
   final _ConceptPlan _plan;
+  final Set<String> _originalTerms;
+  final String _phrase;
   Set<String> get conceptIds => {
     for (final concept in _plan.concepts) concept.id,
   };
@@ -603,25 +741,33 @@ class SearchQueryAnalysis {
     if (groupCount < 1 ||
         groupCount > 5 ||
         (groupCount == 1 && concepts.length == _plan.concepts.length)) {
-      return [broad];
+      return [if (_phrase.isNotEmpty) 'body : "$_phrase"', broad];
     }
     final groups = <String>[
       for (final concept in concepts)
         '(${<String>{...concept.terms.take(5), ...concept.aliases.where(keywords.contains)}.map(quote).join(' OR ')})',
       for (final word in _plan.otherWords) quote(word),
     ];
-    return [groups.join(' AND '), broad];
+    return [
+      if (_phrase.isNotEmpty) 'body : "$_phrase"',
+      groups.join(' AND '),
+      broad,
+    ];
   }
 
   SearchQueryEvidence evidence(String text) {
     if (topicCount == 0) return const SearchQueryEvidence(0, 0, 0);
-    final words = SearchQueryTerms._tokens(text);
+    final normalized = OfflineSearchNormalizer.keyword(text);
+    if (normalized.isEmpty) return const SearchQueryEvidence(0, 0, 0);
+    final words = normalized.split(' ');
     final wanted = _plan.concepts.toSet();
     final events = <(int, String)>[];
     final matchedConcepts = <_Concept>{};
     final matchedWords = <String>{};
+    final matchedOriginal = <String>{};
     for (var index = 0; index < words.length; index++) {
       final word = words[index];
+      if (_originalTerms.contains(word)) matchedOriginal.add(word);
       if (_plan.otherWords.contains(word)) {
         matchedWords.add(word);
         events.add((index, 'word:$word'));
@@ -687,6 +833,10 @@ class SearchQueryAnalysis {
       _plan.concepts.isEmpty
           ? 0
           : matchedConcepts.length / _plan.concepts.length,
+      _originalTerms.isEmpty
+          ? 0
+          : matchedOriginal.length / _originalTerms.length,
+      _phrase.isNotEmpty && ' $normalized '.contains(' $_phrase '),
     );
   }
 }
@@ -698,12 +848,16 @@ class SearchQueryEvidence {
     this.wordCount, [
     this.compactness = 0,
     this.conceptCoverage = 0,
+    this.originalCoverage = 0,
+    this.exactPhrase = false,
   ]);
   final double coverage;
   final int matchedTopics;
   final int wordCount;
   final double compactness;
   final double conceptCoverage;
+  final double originalCoverage;
+  final bool exactPhrase;
 }
 
 class _Concept {

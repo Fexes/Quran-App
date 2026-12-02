@@ -2,14 +2,67 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:quran/app/di/injection.dart';
+import 'package:quran/core/localization/locale_cubit.dart';
 import 'package:quran/core/search/local_search_revision.dart';
+import 'package:quran/core/storage/settings_store.dart';
+import 'package:quran/core/theme/quran_theme_cubit.dart';
+import 'package:quran/features/quran/domain/entities/quran_translation.dart';
+import 'package:quran/features/quran/domain/repositories/quran_translation_repository.dart';
 import 'package:quran/features/quran_audio/domain/entities/quran_audio_state.dart';
 import 'package:quran/features/quran_audio/presentation/cubit/quran_audio_cubit.dart';
+import 'package:quran/features/search/data/services/smart_search_pack.dart';
 import 'package:quran/features/search/domain/entities/offline_search_result.dart';
 import 'package:quran/features/search/domain/repositories/offline_search_repository.dart';
 import 'package:quran/features/search/presentation/pages/offline_search_page.dart';
+import 'package:quran/features/settings/presentation/pages/settings_page.dart';
+import 'package:quran/l10n/gen/app_localizations.dart';
 
 void main() {
+  testWidgets('offers Smart Search as a separate download', (tester) async {
+    final pack = _InstallableSmartSearchPack();
+    getIt.registerSingleton<SmartSearchPack>(pack);
+    addTearDown(() async {
+      await getIt.unregister<SmartSearchPack>();
+      pack.dispose();
+    });
+    final audio = _IdleAudioCubit();
+    addTearDown(audio.close);
+    final repository = _Repository();
+    await tester.pumpWidget(_app(repository, audio));
+
+    expect(find.text('Basic Search'), findsOneWidget);
+    expect(find.text('Search keywords or references'), findsOneWidget);
+    expect(find.text('Try a question'), findsNothing);
+    expect(find.text('Install Smart Search'), findsOneWidget);
+    expect(pack.installCalls, 0);
+    await tester.enterText(find.byType(TextField), 'unfinished query');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+    await tester.tap(find.text('Install Smart Search'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Search Arabic and English sources'),
+      findsOneWidget,
+    );
+    expect(find.text('Download 127 MB'), findsOneWidget);
+    await tester.tap(find.text('Download 127 MB'));
+    await tester.pumpAndSettle();
+
+    expect(pack.installCalls, 1);
+    expect(find.text('Install Smart Search'), findsNothing);
+    expect(find.text('Smart Search'), findsOneWidget);
+    expect(find.text('Basic Search'), findsNothing);
+    expect(find.text('unfinished query'), findsOneWidget);
+    expect(find.text('Try a question'), findsOneWidget);
+    expect(repository.queries, isEmpty);
+    const example = 'How can I stay patient through hardship?';
+    await tester.tap(find.text(example));
+    await tester.pumpAndSettle();
+    expect(repository.queries, [example]);
+    expect(find.text(_quran.reference), findsOneWidget);
+  });
+
   testWidgets('typing does not search until explicitly submitted', (
     tester,
   ) async {
@@ -30,6 +83,131 @@ void main() {
     expect(repository.queries, ['patience in hardship']);
     expect(find.text(_quran.arabic), findsOneWidget);
     expect(find.text(_quran.translations.single.text), findsOneWidget);
+    expect(find.text(_quran.reference), findsOneWidget);
+  });
+
+  testWidgets('Settings deletes Smart Search and restores Basic Search', (
+    tester,
+  ) async {
+    final pack = _InstallableSmartSearchPack(installed: true);
+    final settings = SettingsStore.memory();
+    final locale = LocaleCubit(settingsStore: settings);
+    final theme = QuranThemeCubit(settingsStore: settings);
+    final audio = _IdleAudioCubit();
+    getIt.registerSingleton<SmartSearchPack>(pack);
+    getIt.registerSingleton<SettingsStore>(settings);
+    getIt.registerSingleton<QuranTranslationRepository>(
+      _NoTranslationSelection(),
+    );
+    addTearDown(() async {
+      await getIt.unregister<SmartSearchPack>();
+      await getIt.unregister<SettingsStore>();
+      await getIt.unregister<QuranTranslationRepository>();
+      pack.dispose();
+    });
+    addTearDown(locale.close);
+    addTearDown(theme.close);
+    addTearDown(audio.close);
+    final repository = _Repository();
+    await tester.pumpWidget(_app(repository, audio, initialQuery: 'patience'));
+    await tester.pumpAndSettle();
+    expect(find.text('Smart Search'), findsOneWidget);
+
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    navigator.push<void>(
+      MaterialPageRoute(
+        builder: (_) => MultiBlocProvider(
+          providers: [
+            BlocProvider<LocaleCubit>.value(value: locale),
+            BlocProvider<QuranThemeCubit>.value(value: theme),
+          ],
+          child: const SettingsPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final deleteOption = find.text('Delete Smart Search');
+    await tester.scrollUntilVisible(
+      deleteOption,
+      300,
+      scrollable: find
+          .descendant(
+            of: find.byType(SettingsPage),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.pumpAndSettle();
+    await Scrollable.ensureVisible(
+      tester.element(deleteOption),
+      alignment: 0.5,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(deleteOption);
+    await tester.pumpAndSettle();
+    expect(find.text('Delete Smart Search?'), findsOneWidget);
+    navigator.pop(false);
+    await tester.pumpAndSettle();
+    expect(pack.removeCalls, 0);
+
+    await tester.tap(deleteOption);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.pumpAndSettle();
+    expect(pack.removeCalls, 1);
+    expect(deleteOption, findsNothing);
+
+    navigator.pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Basic Search'), findsOneWidget);
+    expect(find.text('Smart Search'), findsNothing);
+    expect(repository.queries, ['patience', 'patience']);
+  });
+
+  testWidgets('installed Smart Search stays usable on a small dark screen', (
+    tester,
+  ) async {
+    final pack = _InstallableSmartSearchPack(installed: true);
+    getIt.registerSingleton<SmartSearchPack>(pack);
+    addTearDown(() async {
+      await getIt.unregister<SmartSearchPack>();
+      pack.dispose();
+    });
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 568);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    addTearDown(tester.view.resetViewInsets);
+    final audio = _IdleAudioCubit();
+    addTearDown(audio.close);
+    final repository = _Repository();
+    await tester.pumpWidget(
+      _app(repository, audio, brightness: Brightness.dark),
+    );
+
+    expect(find.text('Smart Search'), findsOneWidget);
+    expect(find.text('Ask in your own words'), findsOneWidget);
+    expect(find.text('Install Smart Search'), findsNothing);
+    await tester.enterText(
+      find.byType(TextField),
+      'What does the Quran say about being patient in difficult times?',
+    );
+    tester.view.viewInsets = const FakeViewPadding(bottom: 290);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Ask in your own words'), findsNothing);
+    expect(
+      find.byKey(const Key('offline-search-submit')).hitTestable(),
+      findsOneWidget,
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(repository.queries, [
+      'What does the Quran say about being patient in difficult times?',
+    ]);
     expect(find.text(_quran.reference), findsOneWidget);
   });
 
@@ -187,7 +365,11 @@ void main() {
       await tester.pumpWidget(
         BlocProvider<QuranAudioCubit>.value(
           value: audio,
-          child: MaterialApp.router(routerConfig: router),
+          child: MaterialApp.router(
+            routerConfig: router,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -211,12 +393,58 @@ Widget _app(
   _Repository repository,
   QuranAudioCubit audio, {
   String? initialQuery,
+  Brightness? brightness,
 }) => BlocProvider<QuranAudioCubit>.value(
   value: audio,
   child: MaterialApp(
+    theme: brightness == null ? null : ThemeData(brightness: brightness),
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
     home: OfflineSearchPage(repository: repository, initialQuery: initialQuery),
   ),
 );
+
+class _InstallableSmartSearchPack extends SmartSearchPack {
+  _InstallableSmartSearchPack({bool installed = false})
+    : _installed = installed;
+
+  bool _installed;
+  int installCalls = 0;
+  int removeCalls = 0;
+
+  @override
+  SmartSearchPackStatus get status => _installed
+      ? SmartSearchPackStatus.installed
+      : SmartSearchPackStatus.available;
+
+  @override
+  String? get installedPath => _installed ? '/test/pack' : null;
+
+  @override
+  Future<void> load() async {}
+
+  @override
+  Future<void> install() async {
+    installCalls++;
+    _installed = true;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> remove() async {
+    removeCalls++;
+    _installed = false;
+    notifyListeners();
+  }
+}
+
+class _NoTranslationSelection implements QuranTranslationRepository {
+  @override
+  Future<QuranTranslationResource?> selectedTranslation() async => null;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 const _quran = OfflineSearchPassage(
   canonicalId: 'quran:2:153',

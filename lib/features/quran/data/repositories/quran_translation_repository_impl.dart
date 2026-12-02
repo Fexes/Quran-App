@@ -9,6 +9,7 @@ import '../../../library/domain/services/library_language_download_service.dart'
 import '../../domain/entities/quran_translation.dart';
 import '../../domain/repositories/quran_translation_repository.dart';
 import '../../domain/services/quran_translation_audio_pairings.dart';
+import '../services/quran_enc_release_packs.dart';
 import '../stores/quran_translation_store.dart';
 
 typedef QuranTranslationResourcesFetcher =
@@ -61,10 +62,39 @@ class QuranTranslationRepositoryImpl
        _settingsStore = settingsStore,
        _libraryDownloads = libraryDownloads,
        _resourcesFetcher = resourcesFetcher ?? _fetchResourcesJson,
+       _includeReleaseEditions =
+           resourcesFetcher == null && chapterTranslationFetcher == null,
        _chapterTranslationFetcher =
            chapterTranslationFetcher ?? _fetchChapterTranslationJson,
        _totalChaptersForDownload = totalChaptersForDownload,
        _totalVersesForDownload = totalVersesForDownload;
+
+  static const _releaseEditions = {
+    1001101: QuranTranslationResource(
+      id: 1001101,
+      languageName: 'english',
+      languageCode: 'en',
+      name: 'Rowwad Translation Center (QuranEnc)',
+      authorName: 'Rowwad Translation Center',
+      slug: 'quranenc-english-rwwad',
+      provider: QuranTranslationProvider.quranEnc,
+      providerKey: 'english_rwwad',
+      publisher: 'QuranEnc',
+      sourceUrl: 'https://quranenc.com/en/browse/english_rwwad',
+    ),
+    1001102: QuranTranslationResource(
+      id: 1001102,
+      languageName: 'urdu',
+      languageCode: 'ur',
+      name: 'Muhammad Junagarhi (QuranEnc)',
+      authorName: 'Muhammad Junagarhi',
+      slug: 'quranenc-urdu-junagarhi',
+      provider: QuranTranslationProvider.quranEnc,
+      providerKey: 'urdu_junagarhi',
+      publisher: 'QuranEnc',
+      sourceUrl: 'https://quranenc.com/en/browse/urdu_junagarhi',
+    ),
+  };
 
   static const currentCacheVersion = 'quran-com-v4-translations-v1';
   static const contentCachePolicy = ContentCachePolicy.quranFoundation;
@@ -83,6 +113,7 @@ class QuranTranslationRepositoryImpl
   }
 
   final QuranTranslationResourcesFetcher _resourcesFetcher;
+  final bool _includeReleaseEditions;
   final QuranChapterTranslationFetcher _chapterTranslationFetcher;
   final int _totalChaptersForDownload;
   final int _totalVersesForDownload;
@@ -514,6 +545,10 @@ class QuranTranslationRepositoryImpl
   Future<QuranTranslationResource?> _resourceForId(int resourceId) async {
     final paired = quranTranslationPairForResource(resourceId)?.resource;
     if (paired != null) return paired;
+    if (_includeReleaseEditions) {
+      final edition = _releaseEditions[resourceId];
+      if (edition != null) return edition;
+    }
     final resources = await _resources();
     return resources.cast<QuranTranslationResource?>().firstWhere(
       (resource) => resource?.id == resourceId,
@@ -540,11 +575,12 @@ class QuranTranslationRepositoryImpl
     return _withPairedEditions(fallbackTranslationResources);
   }
 
-  static List<QuranTranslationResource> _withPairedEditions(
+  List<QuranTranslationResource> _withPairedEditions(
     List<QuranTranslationResource> resources,
   ) {
     return {
       for (final resource in resources) resource.id: resource,
+      if (_includeReleaseEditions) ..._releaseEditions,
       for (final pair in quranTranslationAudioPairs)
         if (resources.any(
           (resource) =>
@@ -701,8 +737,19 @@ class QuranTranslationRepositoryImpl
     required int chapterNumber,
     required int resourceId,
   }) async {
-    final resource = quranTranslationPairForResource(resourceId)?.resource;
+    final resource =
+        _releaseEditions[resourceId] ??
+        quranTranslationPairForResource(resourceId)?.resource;
     if (resource?.provider == QuranTranslationProvider.quranEnc) {
+      try {
+        final verses = await QuranEncReleasePacks.instance.chapter(
+          resource!.providerKey,
+          chapterNumber,
+        );
+        if (verses.isNotEmpty) return {'result': verses};
+      } catch (_) {
+        // Keep the provider download available if GitHub is unreachable.
+      }
       return _getJson(
         Uri.https(
           'quranenc.com',

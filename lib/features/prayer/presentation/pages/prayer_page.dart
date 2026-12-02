@@ -16,12 +16,10 @@ import '../../../../core/storage/settings_store.dart';
 import '../../../../core/utils/parse_localized_int.dart';
 import '../../../../app/router/app_routes.dart';
 import '../../../../core/theme/quran_theme.dart';
-import '../../../../core/widgets/adaptive_inset_area.dart';
 import '../../../../core/widgets/app_error_view.dart';
 import '../../../../core/widgets/app_loading_view.dart';
 import '../../../../core/widgets/app_sheet.dart';
 import '../../../../core/widgets/premium_surface.dart';
-import '../../../../core/widgets/shell_screen_header.dart';
 import '../../../../l10n/gen/app_localizations.dart';
 import '../../../home/domain/entities/home_tile.dart';
 import '../../../home/presentation/widgets/home_tile_image.dart';
@@ -91,54 +89,27 @@ class _PrayerView extends StatelessWidget {
         timeZone: () => getIt<SettingsStore>().prayerTimeZone,
         builder: (context) => PremiumSurfaceShadowScope(
           style: PremiumSurfaceShadowStyle.none,
-          child: AdaptiveInsetArea(
-            top: true,
-            bottom: true,
-            child: Column(
+          child: RefreshIndicator(
+            onRefresh: context.read<PrayerTimesCubit>().load,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: EdgeInsets.only(
+                bottom: QuranFloatingAudioPlayer.scrollInset(context),
+              ),
               children: [
+                const _PrayerTimesSection(),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
-                  child: ShellScreenHeader(
-                    icon: Icons.mosque_rounded,
-                    title: l10n.prayerTitle,
-                    subtitle: l10n.prayerSubtitle,
-                    actions: [
-                      ShellHeaderAction(
-                        icon: Icons.manage_search_rounded,
-                        tooltip: l10n.searchEverythingTitle,
-                        onTap: () => context.push(AppRoutes.searchPath()),
+                  padding: const EdgeInsets.fromLTRB(20, 28, 20, 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Your worship',
+                        style: Theme.of(context).textTheme.titleLarge,
                       ),
+                      const SizedBox(height: 14),
+                      _PrayerToolsGrid(calendarTitle: l10n.calendarTitle),
                     ],
-                  ),
-                ),
-                Expanded(
-                  child: RefreshIndicator(
-                    onRefresh: context.read<PrayerTimesCubit>().load,
-                    child: ListView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      padding: EdgeInsets.only(
-                        bottom: QuranFloatingAudioPlayer.scrollInset(context),
-                      ),
-                      children: [
-                        const _PrayerTimesSection(),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 28, 20, 8),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Text(
-                                'Your worship',
-                                style: Theme.of(context).textTheme.titleLarge,
-                              ),
-                              const SizedBox(height: 14),
-                              _PrayerToolsGrid(
-                                calendarTitle: l10n.calendarTitle,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
                   ),
                 ),
               ],
